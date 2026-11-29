@@ -5,6 +5,7 @@ import { CalendarClock, History, Ellipsis, Pencil, Play, Plus, ChevronLeft } fro
 import { call, enc, get, getVersioned, newKey } from '../api/http';
 import type { Operation, ScheduledTaskDefinition, ScheduledTaskMetadata, ScheduledTaskRuns } from '../api/types';
 import { useNodes, useTasks } from '../app/queries';
+import { useTargetPermissions } from '../app/permissions';
 import { useCommand } from '../app/commands';
 import { confirm } from '../app/confirm';
 import { useSession } from '../app/session';
@@ -44,9 +45,11 @@ export function Tasks() {
 }
 
 function TaskRow({ t, onEdit, onRuns }: { t: ScheduledTaskMetadata; onEdit: () => void; onRuns: () => void }) {
+  const blocked = useTargetPermissions()(t.node_id, 'run_task');
   const run = useCommand<void, Operation>({
     label: `执行任务 ${t.name}`,
     node: t.node_id ?? '',
+    blocked,
     run: async (_v, key) => (await call<Operation>('POST', `/nodes/${enc(t.node_id!)}/tasks/${enc(t.id)}/executions`, { key, body: { expected_revision: t.revision } })).data,
   });
   return (
@@ -54,7 +57,7 @@ function TaskRow({ t, onEdit, onRuns }: { t: ScheduledTaskMetadata; onEdit: () =
       <td>
         <div className="col" style={{ gap: 0 }}>
           <strong style={{ fontWeight: 580 }}>{t.name}</strong>
-          <span className="muted" style={{ fontSize: 12 }}>{t.node_name} · <span className="mono">{t.directory}</span></span>
+          <span className="muted" style={{ fontSize: 12 }}>{t.node_name} · <span className="mono">{t.directory}</span>{blocked && <> · {blocked}</>}</span>
         </div>
       </td>
       <td><div className="col" style={{ gap: 2 }}><span className="mono" style={{ fontSize: 13 }}>{t.schedule}</span><span className="dim" style={{ fontSize: 11.5 }}>{describeCron(t.schedule)} · {t.timezone}</span></div></td>
@@ -62,9 +65,9 @@ function TaskRow({ t, onEdit, onRuns }: { t: ScheduledTaskMetadata; onEdit: () =
       <td>{t.enabled ? <Badge tone="ok" dot>启用</Badge> : <Badge dot>停用</Badge>}</td>
       <td className="actions-cell">
         <div className="row-actions" style={{ opacity: 1 }}>
-          <IconButton size="sm" label="立即执行" disabled={run.busy} onClick={async () => { if (await confirm({ title: `立即执行 ${t.name}？`, body: `脚本将以 root 在 ${t.node_name} 上运行。`, confirmLabel: '执行' })) void run.run(); }}><Play /></IconButton>
+          <IconButton size="sm" label="立即执行" disabled={run.busy} blocked={blocked} onClick={async () => { if (await confirm({ title: `立即执行 ${t.name}？`, body: `脚本将以 root 在 ${t.node_name} 上运行。`, confirmLabel: '执行' })) void run.run(); }}><Play /></IconButton>
           <Menu trigger={(p) => <IconButton size="sm" label="更多" {...p}><Ellipsis /></IconButton>} items={[
-            { label: '编辑', icon: <Pencil />, onSelect: onEdit },
+            { label: '编辑', icon: <Pencil />, blocked, onSelect: onEdit },
             { label: '执行记录', icon: <History />, onSelect: onRuns },
           ]} />
         </div>
@@ -106,10 +109,12 @@ function TaskEditor({ open, task, onClose }: { open: boolean; task?: ScheduledTa
   const [node, setNode] = useState(session.local_node_id);
   const [taskId, setTaskId] = useState('');
   const [def, setDef] = useState<ScheduledTaskDefinition>(blank);
+  const target = task?.node_id ?? node;
+  const blocked = useTargetPermissions()(target, 'run_task');
   const existing = useQuery({
     queryKey: ['tasks', 'definition', task?.node_id, task?.id],
     queryFn: ({ signal }) => getVersioned<ScheduledTaskDefinition>(`/nodes/${enc(task!.node_id!)}/tasks/${enc(task!.id)}/definition`, { signal }),
-    enabled: open && !!task,
+    enabled: open && !!task && !blocked,
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -124,11 +129,11 @@ function TaskEditor({ open, task, onClose }: { open: boolean; task?: ScheduledTa
   useEffect(() => {
     if (open && task && existing.data && loaded.current !== task.id) { loaded.current = task.id; setDef(existing.data.value); }
   }, [open, task, existing.data]);
-  const target = task?.node_id ?? node;
   const id = task?.id ?? taskId;
   const save = useCommand<void, Operation>({
     label: task ? '保存任务' : '创建任务',
     node: target,
+    blocked,
     run: async (_v, key) => (await call<Operation>('PUT', `/nodes/${enc(target)}/tasks/${enc(id)}/definition`, { key, body: def, ...(task ? { ifMatch: existing.data?.etag } : { ifNoneMatch: '*' }) })).data,
     onSuccess: onClose,
     onConflict: () => void existing.refetch(),
@@ -138,9 +143,10 @@ function TaskEditor({ open, task, onClose }: { open: boolean; task?: ScheduledTa
   const valid = def.name.trim() && def.schedule.trim().split(/\s+/).length === 5 && def.directory.startsWith('/') && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
   return (
     <Sheet open={open} onClose={onClose} width={820} title={task ? `编辑 ${task.name}` : '新建定时任务'} sub={task ? `${task.node_name} · ${task.id}` : '脚本经 /bin/bash -lc 以 root 执行'}
-      footer={<><Button variant="ghost" onClick={onClose}>取消</Button><Button variant="primary" busy={save.busy} disabled={!valid || (!!task && !existing.data)} onClick={() => void save.run()}>{task ? '保存' : '创建'}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>取消</Button><Button variant="primary" busy={save.busy} blocked={blocked} disabled={!valid || (!!task && !existing.data)} onClick={() => void save.run()}>{task ? '保存' : '创建'}</Button></>}>
+      {blocked && <Notice tone="info">{blocked}</Notice>}
       {existing.isError && <ErrorNotice error={existing.error} retry={() => void existing.refetch()} title="无法读取任务定义（需要 tasks.manage 权限）" />}
-      {task && !existing.data && !existing.isError ? <Skeleton height={300} /> : (
+      {task && blocked ? null : task && !existing.data && !existing.isError ? <Skeleton height={300} /> : (
         <motion.div className="stack" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <div className="form-grid">
             <Field label="名称"><Input value={def.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>

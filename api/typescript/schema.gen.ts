@@ -3227,6 +3227,8 @@ export interface components {
             storage_address?: string;
             /** @description 可达节点声明的 API 授权契约主版本；缺失表示尚未确认能力。 */
             api_authorization_version?: number;
+            /** @description 管理员会话读取节点列表时，目标节点授予当前入口节点的有效能力。空数组表示无显式能力，字段缺失表示未取得权限状态。 */
+            source_capabilities?: string[];
             endpoints?: string[];
             coordinator_candidate?: boolean;
             shared_proxy?: components["schemas"]["SharedStorageStatus"];

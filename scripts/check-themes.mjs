@@ -115,6 +115,76 @@ async function checkThemes() {
     await visible(page.getByRole('status').filter({ hasText: '已切换主题' }).last());
     await page.getByRole('button', { name: '刷新界面', exact: true }).click();
   };
+  const remote = (digit, name, capabilities) => ({ id: digit.repeat(32), name, connected: true, writable: true, local: false, public_key: '', source_capabilities: capabilities });
+  const writer = remote('1', '容器授权节点', ['manage_container', 'read_containers']);
+  const reader = remote('2', '远端只读节点', ['read_containers', 'read_compose', 'read_tasks', 'read_storage']);
+  const revoked = { ...remote('3', '已撤销测试成员', []), connected: false, writable: false, revoked_at: new Date().toISOString() };
+  const targetRoutes = (tab) => tab.route(/\/api\/v2\/nodes(?:\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { items: [...data.items, writer, reader, revoked] } });
+  });
+  const checkTargetActions = async () => {
+    const ui = await context.newPage();
+    ui.on('pageerror', (error) => errors.push(error.message));
+    await targetRoutes(ui);
+    try {
+      const resource = { node_id: reader.id, node_name: reader.name, engine_id: 'test-engine', revision: 'test-revision' };
+      const container = (target, digit, name) => ({ ...resource, node_id: target.id, node_name: target.name, container_id: digit.repeat(64), name, image: 'busybox:1.37.0', state: 'exited', health: 'none', ports: [], project: '', service: '' });
+      await ui.route(/\/api\/v2\/containers(?:\?|$)/, (route) => route.fulfill({ json: {
+        nodes: [], items: [container(writer, 'a', '授权测试容器'), container(reader, 'b', '只读测试容器'), { ...container(writer, 'c', '受保护测试容器'), read_only_reason: '系统容器受保护' }],
+      } }));
+      await ui.route(/\/api\/v2\/compose-projects(?:\?|$)/, (route) => route.fulfill({ json: {
+        nodes: [], items: [true, false].map((registered) => ({ ...resource, id: String(registered), name: registered ? '已登记项目' : '未登记项目', directory: '/srv/test', files: ['compose.yml'], environment_files: [], services: [], registered })),
+      } }));
+      await ui.route(/\/api\/v2\/tasks(?:\?|$)/, (route) => route.fulfill({ json: {
+        nodes: [], unavailable: [], items: [{ ...resource, id: 'readonly', name: '只读任务', schedule: '0 * * * *', timezone: 'UTC', directory: '/srv/test', enabled: true, revision: 1 }],
+      } }));
+      await ui.route('**/api/v2/storage/targets', (route) => route.fulfill({ json: { items: [{
+        node_id: reader.id, id: 'readonly', revision: 1, name: '只读存储目标', endpoint: 'http://127.0.0.1:9000', bucket: 'test', region: 'test', access_style: 'path', dedicated_bucket: true, enabled: true, credentials_available: false,
+      }] } }));
+      const blocked = async (selector, reason = '目标未授权') => {
+        const item = ui.locator(`${selector}[title="${reason}"]`);
+        await visible(item);
+        assert(await item.isDisabled());
+      };
+      await ui.goto(base + builtin + 'containers');
+      for (const [name, reason] of [['只读测试容器', '目标未授权'], ['授权测试容器', ''], ['受保护测试容器', '系统容器受保护']]) {
+        await ui.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '更多' }).click();
+        if (reason) await blocked('button[role="menuitem"]:has-text("删除")', reason);
+        else assert(await ui.getByRole('menuitem', { name: '删除', exact: true }).isEnabled());
+        await ui.keyboard.press('Escape');
+      }
+      await ui.goto(base + builtin + 'containers?view=compose');
+      await blocked('button:has-text("拉取")');
+      await blocked('button:has-text("登记后管理")');
+      await ui.goto(base + builtin + 'tools/tasks');
+      await blocked('button[aria-label="立即执行"]');
+      await ui.getByRole('button', { name: '更多', exact: true }).click();
+      await blocked('button[role="menuitem"]:has-text("编辑")');
+      assert(await ui.getByRole('menuitem', { name: '执行记录' }).isEnabled());
+      await ui.goto(base + builtin + 'storage');
+      for (const label of ['探测', '编辑', '归档检查']) await blocked(`button:has-text("${label}")`);
+      await ui.getByRole('button', { name: '创建存储池' }).click();
+      await ui.getByRole('dialog').locator('select').first().selectOption(reader.id);
+      await blocked('button:has-text("预览配额")', `${reader.name} · 目标未授权`);
+      const now = new Date().toISOString();
+      const pending = { id: `${reader.id}_${'a'.repeat(32)}`, node_id: reader.id, executor: '', subject: 'task_run', target_name: '远端待执行任务', state: 'accepted',
+        revision: 1, result_pending_sync: false, created_at: now, updated_at: now, decision: '', steps: [] };
+      await ui.route(/\/api\/v2\/operations(?:\?|$)/, (route) => route.fulfill({ json: { items: [pending], unavailable: [] } }));
+      await ui.route(`**/api/v2/operations/${pending.id}`, (route) => route.fulfill({ json: pending }));
+      await ui.goto(base + builtin + 'tools/operations');
+      await ui.locator('.dock-pill').click();
+      await blocked('button:has-text("取消排队")');
+      await ui.getByRole('button', { name: '收起', exact: true }).click();
+      await ui.getByRole('button', { name: /远端待执行任务/ }).click();
+      assert(await ui.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).isDisabled());
+      await ui.keyboard.press('Escape');
+      const filter = ui.locator('select').filter({ has: ui.locator(`option[value="${revoked.id}"]`) });
+      await visible(filter);
+      await filter.selectOption({ label: '已撤销测试成员（已撤销）' });
+    } finally { await ui.close(); }
+  };
   const checkDocumentation = async () => {
     const anonymous = await browser.newContext();
     try {
@@ -124,6 +194,7 @@ async function checkThemes() {
     const docs = await context.newPage();
     docs.on('pageerror', (error) => errors.push(error.message));
     try {
+      await targetRoutes(docs);
       await docs.goto(base + '/api/v2/docs');
       const operation = async (id) => {
         const block = docs.locator(`[id$="-${id}"]`);
@@ -139,6 +210,28 @@ async function checkThemes() {
       const identity = await execute(await operation('getAPIIdentity'), 'GET', '/');
       assert.equal(identity.status(), 200);
       const node = (await identity.json()).node_id;
+      const denied = async (block) => {
+        await visible(block.getByRole('status').filter({ hasText: '目标未授权' }));
+        assert(await block.getByRole('button', { name: 'Execute', exact: true }).isDisabled());
+      };
+      const nodeParameter = (block) => block.locator('tr[data-param-name="node_id"][data-param-in="path"] input');
+      for (const id of ['saveScheduledTask', 'executeScheduledTask', 'registerComposeProject', 'changeComposeProject', 'saveStorageRoot', 'regenerateAPIToken']) {
+        const block = await operation(id);
+        await nodeParameter(block).fill(reader.id);
+        await denied(block);
+      }
+      const container = await operation('changeContainer');
+      const containerNode = nodeParameter(container);
+      await containerNode.fill(reader.id);
+      await denied(container);
+      await containerNode.fill(writer.id);
+      await visible(container.locator('button.execute:enabled'));
+      const monitor = await operation('saveMonitoringConfig');
+      const configuration = monitor.locator('textarea.body-param__text');
+      await configuration.fill(JSON.stringify({ enabled: true, node_id: reader.id }));
+      await denied(monitor);
+      await configuration.fill(JSON.stringify({ enabled: true, node_id: node }));
+      await visible(monitor.locator('button.execute:enabled'));
       const selection = await context.request.get(base + '/api/v2/console/theme-selection');
       const write = await operation('activateTheme');
       await write.locator('tr[data-param-name="If-Match"] input').fill(selection.headers().etag);
@@ -184,6 +277,7 @@ async function checkThemes() {
     await submitBuiltinLogin();
     await page.waitForURL(base + builtin);
     await checkDocumentation();
+    await checkTargetActions();
     await goAppearance();
     // 服务端已完成安装但应答丢失时，只读取列表，不自动重传 ZIP。
     let uploads = 0;
@@ -298,7 +392,7 @@ async function checkThemes() {
     await submitBuiltinLogin(); await page.waitForURL(base + builtin);
     await goAppearance();
     assert.deepEqual(errors.filter((message) => !message.includes('主题验证：预期的运行错误')), []);
-    writeFileSync(join(output, 'result.json'), JSON.stringify({ frameworks: ['React', 'Vue'], checks: ['Swagger 会话与 Bearer', 'Swagger 条件写入及原请求查询', 'ZIP 安装', '未知应答后读取', '切换', '双登录模式', '深层路由', '内置恢复', '删除', '自定义入口与账号修改', '恢复页深层刷新和终端参数', '退出与会话失效', '深浅色与三种宽度'], unexpectedErrors: [], expectedRuntimeErrors: errors.length }, null, 2));
+    writeFileSync(join(output, 'result.json'), JSON.stringify({ frameworks: ['React', 'Vue'], checks: ['Swagger 会话与 Bearer', 'Swagger 条件写入及原请求查询', '目标授权禁用及撤销历史筛选', 'ZIP 安装', '未知应答后读取', '切换', '双登录模式', '深层路由', '内置恢复', '删除', '自定义入口与账号修改', '恢复页深层刷新和终端参数', '退出与会话失效', '深浅色与三种宽度'], unexpectedErrors: [], expectedRuntimeErrors: errors.length }, null, 2));
     console.log('主题浏览器验证通过');
   } catch (error) {
     await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => {});

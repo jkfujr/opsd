@@ -95,11 +95,29 @@ func (n *Node) dispatch(ctx context.Context, origin, method string, body json.Ra
 	}
 	switch method {
 	case "api.capabilities":
+		var request struct {
+			SourceCapabilities bool `json:"source_capabilities"`
+		}
+		if len(body) > 0 && json.Unmarshal(body, &request) != nil {
+			return nil, fault("invalid_request", "能力查询无效")
+		}
+		var grants *[]string
+		if request.SourceCapabilities {
+			names := CapabilityNames()
+			allowed := make([]string, 0, len(names))
+			for _, name := range names {
+				if origin == n.ID || n.Capabilities.Has(origin, Capability(name)) {
+					allowed = append(allowed, name)
+				}
+			}
+			grants = &allowed
+		}
 		return struct {
 			historyCapability
-			AuthorizationVersion int `json:"authorization_version"`
-			ProxyRoutingVersion  int `json:"proxy_routing_version"`
-		}{n.localHistoryCapability(), APIAuthorizationVersion, 1}, nil
+			AuthorizationVersion int       `json:"authorization_version"`
+			ProxyRoutingVersion  int       `json:"proxy_routing_version"`
+			SourceCapabilities   *[]string `json:"source_capabilities,omitempty"`
+		}{n.localHistoryCapability(), APIAuthorizationVersion, 1, grants}, nil
 	case "api.request":
 		var request requeststate.Write
 		if e := json.Unmarshal(body, &request); e != nil {

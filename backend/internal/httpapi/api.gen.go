@@ -4380,9 +4380,12 @@ type NodeStatus struct {
 	Region                  *string              `json:"region,omitempty"`
 	RevokedAt               *time.Time           `json:"revoked_at,omitempty"`
 	SharedProxy             *SharedStorageStatus `json:"shared_proxy,omitempty"`
-	StorageAddress          *string              `json:"storage_address,omitempty"`
-	Writable                bool                 `json:"writable"`
-	WriteBlockedReason      *string              `json:"write_blocked_reason,omitempty"`
+
+	// SourceCapabilities 管理员会话读取节点列表时，目标节点授予当前入口节点的有效能力。空数组表示无显式能力，字段缺失表示未取得权限状态。
+	SourceCapabilities *[]string `json:"source_capabilities,omitempty"`
+	StorageAddress     *string   `json:"storage_address,omitempty"`
+	Writable           bool      `json:"writable"`
+	WriteBlockedReason *string   `json:"write_blocked_reason,omitempty"`
 }
 
 // Operation defines model for Operation.

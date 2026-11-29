@@ -10,6 +10,7 @@ import { useNow } from '../lib/hooks';
 import { errorText } from '../api/http';
 import { checkRequest, clearFinished, closeDock, decide, forget, forgetRequest, ops, toggleDock, type PendingRequest, type Tracked } from './ops';
 import { confirm } from './confirm';
+import { useOperationPermission } from './permissions';
 import { toast } from './toast';
 import { Badge, Button, Dot, IconButton, Ring, useLayer } from '../ui/kit';
 
@@ -97,12 +98,13 @@ const cardMotion = {
 
 function OperationCard({ tracked, focused }: { tracked: Tracked; focused: boolean }) {
   const { op, label } = tracked;
+  const blocked = useOperationPermission(op);
   const tone = operationTone(op.state);
   const [busy, setBusy] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(focused || op.state === 'attention_required' || op.state === 'failed');
   const terminal = isTerminal(op);
   const act = async (action: 'confirm' | 'cancel' | 'recover' | 'resolve', ask?: { title: string; body: string; danger?: boolean; label: string }) => {
-    if (ask && !(await confirm({ title: ask.title, body: ask.body, danger: ask.danger, confirmLabel: ask.label }))) return;
+    if (blocked || (ask && !(await confirm({ title: ask.title, body: ask.body, danger: ask.danger, confirmLabel: ask.label })))) return;
     setBusy(action);
     try { await decide(op, action); } catch (e) { toast(errorText(e), 'bad'); } finally { setBusy(null); }
   };
@@ -139,20 +141,21 @@ function OperationCard({ tracked, focused }: { tracked: Tracked; focused: boolea
       )}
       {!terminal && (
         <div className="op-actions">
+          {blocked && <span className="muted">{blocked}</span>}
           {op.state === 'awaiting_confirmation' && (
             <>
-              <Button size="sm" variant="primary" icon={<Check />} busy={busy === 'confirm'} onClick={() => act('confirm')}>确认保留</Button>
+              <Button size="sm" variant="primary" icon={<Check />} busy={busy === 'confirm'} blocked={blocked} onClick={() => act('confirm')}>确认保留</Button>
               <span className="muted" style={{ fontSize: 12, alignSelf: 'center' }}>到期未确认将自动恢复原配置</span>
             </>
           )}
           {op.state === 'attention_required' && (
             <>
-              <Button size="sm" icon={<RotateCcw />} busy={busy === 'recover'} onClick={() => act('recover', { title: '重新处理原操作？', body: '只继续尚未完成的步骤；已完成的步骤不会重复执行。', label: '重新处理' })}>重新处理</Button>
-              <Button size="sm" icon={<Check />} busy={busy === 'resolve'} onClick={() => act('resolve', { title: '接受当前状态？', body: '操作将以“已人工处理”结束，系统不再尝试修改目标。', label: '接受现状' })}>接受现状</Button>
+              <Button size="sm" icon={<RotateCcw />} busy={busy === 'recover'} blocked={blocked} onClick={() => act('recover', { title: '重新处理原操作？', body: '只继续尚未完成的步骤；已完成的步骤不会重复执行。', label: '重新处理' })}>重新处理</Button>
+              <Button size="sm" icon={<Check />} busy={busy === 'resolve'} blocked={blocked} onClick={() => act('resolve', { title: '接受当前状态？', body: '操作将以“已人工处理”结束，系统不再尝试修改目标。', label: '接受现状' })}>接受现状</Button>
             </>
           )}
           {(op.state === 'accepted' || op.state === 'prepared' || (op.subject === 'task_run' && op.state === 'applying')) && (
-            <Button size="sm" variant="ghost" icon={<X />} busy={busy === 'cancel'} onClick={() => act('cancel', { title: op.state === 'applying' ? '终止正在执行的任务？' : '取消排队中的操作？', body: op.state === 'applying' ? '任务进程组会被终止，已执行的部分不会回滚。' : '尚未开始执行的操作会被取消。', label: op.state === 'applying' ? '终止任务' : '取消操作', danger: true })}>{op.state === 'applying' ? '终止' : '取消排队'}</Button>
+            <Button size="sm" variant="ghost" icon={<X />} busy={busy === 'cancel'} blocked={blocked} onClick={() => act('cancel', { title: op.state === 'applying' ? '终止正在执行的任务？' : '取消排队中的操作？', body: op.state === 'applying' ? '任务进程组会被终止，已执行的部分不会回滚。' : '尚未开始执行的操作会被取消。', label: op.state === 'applying' ? '终止任务' : '取消操作', danger: true })}>{op.state === 'applying' ? '终止' : '取消排队'}</Button>
           )}
         </div>
       )}

@@ -27,19 +27,20 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: ReactNode;
   busy?: boolean;
   block?: boolean;
+  blocked?: string;
 };
-export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button({ variant = 'default', size = 'md', icon, busy, block, className, children, disabled, type = 'button', ...rest }, ref) {
+export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button({ variant = 'default', size = 'md', icon, busy, block, className, children, disabled, blocked, type = 'button', ...rest }, ref) {
   return (
-    <button ref={ref} type={type} className={cx('btn', variant !== 'default' && variant, size !== 'md' && size, block && 'block', className)} disabled={disabled || busy} data-busy={busy || undefined} aria-busy={busy || undefined} {...rest}>
+    <button ref={ref} type={type} className={cx('btn', variant !== 'default' && variant, size !== 'md' && size, block && 'block', className)} disabled={disabled || busy || !!blocked} data-busy={busy || undefined} aria-busy={busy || undefined} {...rest} title={blocked ?? rest.title} aria-description={blocked ?? rest['aria-description']}>
       {busy ? <LoaderCircle className="spin" aria-hidden /> : icon}
       {children}
     </button>
   );
 });
 
-type IconBtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { label: string; size?: 'sm' | 'md'; danger?: boolean };
-export const IconButton = forwardRef<HTMLButtonElement, IconBtnProps>(function IconButton({ label, size = 'md', danger, className, children, type = 'button', ...rest }, ref) {
-  return <button ref={ref} type={type} className={cx('icon-btn', size === 'sm' && 'sm', danger && 'danger', className)} aria-label={label} title={label} {...rest}>{children}</button>;
+type IconBtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { label: string; size?: 'sm' | 'md'; danger?: boolean; blocked?: string };
+export const IconButton = forwardRef<HTMLButtonElement, IconBtnProps>(function IconButton({ label, size = 'md', danger, className, children, disabled, blocked, type = 'button', ...rest }, ref) {
+  return <button ref={ref} type={type} className={cx('icon-btn', size === 'sm' && 'sm', danger && 'danger', className)} disabled={disabled || !!blocked} aria-label={label} {...rest} title={blocked ?? rest.title ?? label} aria-description={blocked ?? rest['aria-description']}>{children}</button>;
 });
 
 // ── 状态 ─────────────────────────────────────────────
@@ -235,7 +236,7 @@ export function Ticker({ value, format, className }: { value?: number; format: (
 }
 
 // ── 弹出菜单 ─────────────────────────────────────────
-export interface MenuItem { label: ReactNode; icon?: ReactNode; onSelect?: () => void; danger?: boolean; disabled?: boolean; separator?: boolean; hint?: ReactNode }
+export interface MenuItem { label: ReactNode; icon?: ReactNode; onSelect?: () => void; danger?: boolean; disabled?: boolean; blocked?: string; separator?: boolean; hint?: ReactNode }
 export function Menu({ trigger, items, align = 'end', width }: { trigger: (props: { onClick: (e: ReactMouseEvent<HTMLElement>) => void; 'aria-expanded': boolean }) => ReactNode; items: MenuItem[]; align?: 'start' | 'end'; width?: number }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const close = () => setAnchor(null);
@@ -246,10 +247,10 @@ export function Menu({ trigger, items, align = 'end', width }: { trigger: (props
         {items.map((item, i) => item.separator
           ? <div key={i} className="menu-sep" />
           : (
-            <button key={i} type="button" role="menuitem" className={cx('menu-item', item.danger && 'danger')} disabled={item.disabled} onClick={(e) => { e.stopPropagation(); close(); item.onSelect?.(); }}>
+            <button key={i} type="button" role="menuitem" className={cx('menu-item', item.danger && 'danger')} disabled={item.disabled || !!item.blocked} title={item.blocked} aria-description={item.blocked} onClick={(e) => { e.stopPropagation(); close(); item.onSelect?.(); }}>
               {item.icon}
               <span className="grow">{item.label}</span>
-              {item.hint && <span className="dim" style={{ fontSize: 12 }}>{item.hint}</span>}
+              {(item.blocked || item.hint) && <span className="dim" style={{ fontSize: 12 }}>{item.blocked ?? item.hint}</span>}
             </button>
           ))}
       </Popover>

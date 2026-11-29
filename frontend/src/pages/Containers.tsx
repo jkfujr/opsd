@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { call, enc, get } from '../api/http';
 import type { ComposeProjectItem, ContainerActionRequest, ContainerDetail, ContainerListItem, ContainerLogs, Operation } from '../api/types';
 import { useCompose, useContainers, useNodes } from '../app/queries';
+import { useTargetPermissions } from '../app/permissions';
 import { useCommand } from '../app/commands';
 import { confirm } from '../app/confirm';
 import { ops } from '../app/ops';
@@ -129,12 +130,15 @@ function GroupRows({ name, items, onOpen, showGroup }: { name: string; items: Co
 }
 
 function ContainerActions({ c, active, onOpen }: { c: ContainerListItem; active: boolean; onOpen?: () => void }) {
+  const targetPermission = useTargetPermissions();
+  const blocked = c.read_only_reason || targetPermission(c.node_id, 'manage_container');
   const command = useCommand<ContainerActionRequest, Operation>({
     label: ({ action }) => containerActionLabel[action],
     node: c.node_id,
+    blocked,
     run: async (body, key) => (await call<Operation>('POST', `/nodes/${enc(c.node_id)}/engines/${enc(c.engine_id)}/containers/${enc(c.container_id)}/actions`, { key, body })).data,
   });
-  const disabled = command.busy || active || !!c.read_only_reason;
+  const disabled = command.busy || active;
   const run = async (action: ContainerActionRequest['action']) => {
     const text = {
       stop: ['停止', `${c.name} 将停止运行。`],
@@ -155,13 +159,13 @@ function ContainerActions({ c, active, onOpen }: { c: ContainerListItem; active:
     <Menu trigger={(props) => <IconButton size="sm" label={onOpen ? '更多' : '容器操作'} {...props}><Ellipsis /></IconButton>} items={[
       ...(onOpen ? [{ label: '详情与日志', icon: <FileText />, onSelect: onOpen }] : []),
       ...(running ? [
-        { label: '停止', icon: <Square />, disabled, onSelect: () => void run('stop') },
-        { label: '强制停止', icon: <OctagonX />, disabled, danger: true, onSelect: () => void run('kill') },
-        { label: '重启', icon: <RotateCw />, disabled, onSelect: () => void run('restart') },
+        { label: '停止', icon: <Square />, disabled, blocked, onSelect: () => void run('stop') },
+        { label: '强制停止', icon: <OctagonX />, disabled, blocked, danger: true, onSelect: () => void run('kill') },
+        { label: '重启', icon: <RotateCw />, disabled, blocked, onSelect: () => void run('restart') },
       ] : []),
-      ...(stopped ? [{ label: '启动', icon: <Play />, disabled, onSelect: () => void run('start') }] : []),
-      { label: '更新镜像', icon: <Download />, disabled, onSelect: () => void run('update') },
-      ...(stopped ? [{ label: '删除', icon: <Trash2 />, disabled, danger: true, onSelect: () => void run('remove') }] : []),
+      ...(stopped ? [{ label: '启动', icon: <Play />, disabled, blocked, onSelect: () => void run('start') }] : []),
+      { label: '更新镜像', icon: <Download />, disabled, blocked, onSelect: () => void run('update') },
+      ...(stopped ? [{ label: '删除', icon: <Trash2 />, disabled, blocked, danger: true, onSelect: () => void run('remove') }] : []),
     ]} />
   );
 }
@@ -316,20 +320,24 @@ function ComposeList({ node, setNode, nodes }: { node: string; setNode: (v?: str
 }
 
 function ComposeCard({ p }: { p: ComposeProjectItem }) {
+  const blocked = useTargetPermissions()(p.node_id, 'manage_compose');
   const base = `/nodes/${enc(p.node_id)}/engines/${enc(p.engine_id)}/compose-projects/${enc(p.id)}`;
   const active = useActiveOp('compose', p.id);
   const action = useCommand<'pull' | 'start' | 'stop' | 'recreate' | 'update', Operation>({
     label: (a) => ({ pull: '拉取项目镜像', start: '启动项目', stop: '停止项目', recreate: '重建项目', update: '更新项目' })[a],
     node: p.node_id,
+    blocked: blocked ?? p.read_only_reason,
     run: async (a, key) => (await call<Operation>('POST', `${base}/actions`, { key, body: { action: a, expected_revision: p.revision } })).data,
   });
   const register = useCommand<void, Operation>({
     label: '登记 Compose 项目',
     node: p.node_id,
+    blocked,
     run: async (_v, key) => (await call<Operation>('PUT', `${base}/registration`, { key, ifNoneMatch: '*' })).data,
   });
   const running = p.services.filter((s) => s.state === 'running').length;
   const busy = action.busy || !!active;
+  const actionBlocked = blocked ?? p.read_only_reason;
   const run = async (a: 'pull' | 'start' | 'stop' | 'recreate' | 'update') => {
     if (a !== 'pull' && a !== 'start' && !(await confirm({ title: { stop: '停止项目？', recreate: '重建项目？', update: '拉取并更新项目？' }[a], body: '操作会影响项目中的全部服务。', danger: a === 'stop', confirmLabel: '继续' }))) return;
     void action.run(a);
@@ -349,18 +357,18 @@ function ComposeCard({ p }: { p: ComposeProjectItem }) {
           {p.services.map((s) => <span key={s.container_id} className="db-member"><Dot tone={containerTone(s.state, s.health)} />{s.service || s.name}</span>)}
         </div>
         <div className="row muted" style={{ fontSize: 12.5 }}><span>{running}/{p.services.length} 运行中</span><span>·</span><span>{p.files.join(', ')}</span></div>
-        {p.read_only_reason && <span className="muted" style={{ fontSize: 12.5 }}><Info width={12} height={12} /> {p.read_only_reason}</span>}
+        {actionBlocked && <span className="muted" style={{ fontSize: 12.5 }}><Info width={12} height={12} /> {actionBlocked}</span>}
         <div className="row wrap">
           {!p.registered ? (
-            <Button size="sm" variant="primary" busy={register.busy} onClick={() => void register.run()}>登记后管理</Button>
+            <Button size="sm" variant="primary" busy={register.busy} blocked={blocked} onClick={() => void register.run()}>登记后管理</Button>
           ) : (
             <>
-              <Button size="sm" icon={<Download />} disabled={busy} onClick={() => void run('pull')}>拉取</Button>
-              {running < p.services.length && <Button size="sm" icon={<Play />} disabled={busy} onClick={() => void run('start')}>启动</Button>}
-              {running > 0 && <Button size="sm" icon={<Square />} disabled={busy} onClick={() => void run('stop')}>停止</Button>}
+              <Button size="sm" icon={<Download />} disabled={busy} blocked={actionBlocked} onClick={() => void run('pull')}>拉取</Button>
+              {running < p.services.length && <Button size="sm" icon={<Play />} disabled={busy} blocked={actionBlocked} onClick={() => void run('start')}>启动</Button>}
+              {running > 0 && <Button size="sm" icon={<Square />} disabled={busy} blocked={actionBlocked} onClick={() => void run('stop')}>停止</Button>}
               <Menu trigger={(t) => <IconButton size="sm" label="更多" {...t}><Ellipsis /></IconButton>} items={[
-                { label: '重建', icon: <RotateCw />, disabled: busy, onSelect: () => void run('recreate') },
-                { label: '拉取并更新', icon: <Download />, disabled: busy, onSelect: () => void run('update') },
+                { label: '重建', icon: <RotateCw />, disabled: busy, blocked: actionBlocked, onSelect: () => void run('recreate') },
+                { label: '拉取并更新', icon: <Download />, disabled: busy, blocked: actionBlocked, onSelect: () => void run('update') },
               ]} />
             </>
           )}

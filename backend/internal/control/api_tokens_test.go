@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -168,6 +169,72 @@ func tokenStore(n *apiNode) apiauth.Store { return apiauth.Store{DB: n.node.DB, 
 func tokenInput(t apiauth.Token) apiauth.Input {
 	return apiauth.Input{Name: t.Name, Enabled: t.Enabled, Revision: t.Revision, Grants: t.Grants, ExpiresAt: t.ExpiresAt, SourceIPs: t.SourceIPs}
 }
+
+func TestTargetCapabilitiesAndRemoteTokenRegeneration(t *testing.T) {
+	writer := openAPINode(t, "运维入口", "同一地区", 1, 1)
+	reader := openAPINode(t, "只读入口", "同一地区", 1, 1)
+	target := openAPINode(t, "目标", "同一地区", 1, 1)
+	joinAPINodes(t, writer, reader, target)
+	target.node.Capabilities[writer.node.ID] = map[cluster.Capability]bool{cluster.CapabilityManageContainer: true, cluster.CapabilityManageTokens: true}
+	target.node.Capabilities[reader.node.ID] = map[cluster.Capability]bool{cluster.CapabilityReadContainers: true}
+
+	const nodesPath = "/api/v2/nodes"
+	assertTarget := func(n *apiNode, client *http.Client, raw string, want []string) {
+		t.Helper()
+		var list httpapi.NodeList
+		if got := apiCall(t, client, n.web.URL, "GET", nodesPath, raw, "", "", nil, &list); got != 200 {
+			t.Fatalf("节点列表返回 %d", got)
+		}
+		for _, item := range list.Items {
+			if item.Id != target.node.ID {
+				continue
+			}
+			if want == nil && item.SourceCapabilities == nil || want != nil && item.SourceCapabilities != nil && slices.Equal(*item.SourceCapabilities, want) {
+				return
+			}
+			t.Fatalf("%s 读取到的目标授权为 %v，预期 %v", n.node.ID, item.SourceCapabilities, want)
+		}
+		t.Fatal("目标未出现在节点列表")
+	}
+	writerClient, writerCSRF := apiAdmin(t, writer)
+	readerClient, readerCSRF := apiAdmin(t, reader)
+	if e := reader.node.Call(t.Context(), target.node.ID, "ping", nil, nil); e != nil {
+		t.Fatal(e)
+	}
+	assertTarget(writer, writerClient, "", []string{"manage_container", "manage_tokens", "read_containers"})
+	assertTarget(reader, readerClient, "", []string{"read_containers"})
+
+	grant := []apiauth.Grant{{Module: "nodes", Level: "read", Scope: "all"}}
+	_, raw, e := tokenStore(writer).Create(t.Context(), apiauth.Input{Name: "节点列表", Enabled: true, Grants: grant})
+	if e != nil {
+		t.Fatal(e)
+	}
+	assertTarget(writer, &http.Client{}, raw, nil)
+
+	original, secret, e := tokenStore(target).Create(t.Context(), apiauth.Input{Name: "远端令牌", Enabled: true, Grants: grant})
+	if e != nil {
+		t.Fatal(e)
+	}
+	path := nodesPath + "/" + target.node.ID + "/api-tokens/" + original.ID + "/actions"
+	body := map[string]any{"action": "regenerate", "expected_revision": original.Revision}
+	if got := apiCall(t, readerClient, reader.web.URL, "POST", path, "", "readonly-regenerate", readerCSRF, body, nil); got != 403 {
+		t.Fatalf("只读来源重新生成令牌返回 %d", got)
+	}
+	var replacement httpapi.APITokenCreated
+	if got := apiCall(t, writerClient, writer.web.URL, "POST", path, "", "granted-regenerate", writerCSRF, body, &replacement); got != 200 {
+		t.Fatalf("已授权来源重新生成令牌返回 %d", got)
+	}
+	if replacement.Value == "" || replacement.Value == secret || replacement.Token.Id != original.ID || replacement.Token.Revision != int64(original.Revision)+1 {
+		t.Fatal("令牌未按原标识更新")
+	}
+	if _, e = tokenStore(target).Verify(t.Context(), secret, "127.0.0.1"); e == nil {
+		t.Fatal("旧令牌仍然可用")
+	}
+	if _, e = tokenStore(target).Verify(t.Context(), replacement.Value, "127.0.0.1"); e != nil {
+		t.Fatal("新令牌不可用", e)
+	}
+}
+
 func waitAPIOperation(t *testing.T, n *cluster.Node, id string) cluster.Operation {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

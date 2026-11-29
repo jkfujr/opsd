@@ -335,6 +335,31 @@ func TestProductionBackendAPI(t *testing.T) {
 			t.Fatal("成功后原容器未移除")
 		}
 		report["container_update"] = true
+
+		newID := after[0]["Id"].(string)
+		docker("stop", newID)
+		deadline = time.Now().Add(15 * time.Second)
+		containerRevision = ""
+		for containerRevision == "" && time.Now().Before(deadline) {
+			call("GET", "/containers?node_id="+id, "", nil, &list)
+			for _, item := range list.Items {
+				if item.ContainerId == newID && item.State == "exited" {
+					containerRevision = item.Revision
+				}
+			}
+			if containerRevision == "" {
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+		if containerRevision == "" {
+			t.Fatal("未读到验收容器已停止")
+		}
+		call("POST", "/nodes/"+id+"/engines/"+engine+"/containers/"+newID+"/actions", "remove-container", map[string]string{"expected_revision": containerRevision, "action": "remove"}, &op)
+		waitOperation(op.ID, succeeded)
+		if err := exec.Command("docker", "inspect", newID).Run(); err == nil {
+			t.Fatal("删除后仍能读到验收容器")
+		}
+		report["container_remove"] = true
 	})
 
 	t.Run("Compose登记与操作", func(t *testing.T) {

@@ -4,6 +4,7 @@ import { RouterProvider } from 'react-router/dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { BUILTIN, inBuiltin, SessionProvider, useSessionQuery } from './session';
 import { Shell } from './Shell';
+import { TargetPermissionsProvider } from './permissions';
 import { Login } from '../pages/Login';
 import { Overview } from '../pages/Overview';
 import { Spinner, ErrorNotice } from '../ui/kit';
@@ -32,7 +33,7 @@ function Root() {
     <AnimatePresence mode="wait">
       {query.data ? (
         <motion.div key="app" style={{ height: '100%' }} initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
-          <SessionProvider value={query.data}><Shell><Outlet /></Shell></SessionProvider>
+          <SessionProvider value={query.data}><TargetPermissionsProvider><Shell><Outlet /></Shell></TargetPermissionsProvider></SessionProvider>
         </motion.div>
       ) : (
         <motion.div key="login" style={{ height: '100%' }} exit={{ opacity: 0, scale: 1.02, filter: 'blur(6px)' }} transition={{ duration: 0.35 }}>

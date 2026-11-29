@@ -230,12 +230,13 @@ var methodAccess = map[string]MethodAccess{
 	"api.operation.decision": {Advance: true},
 
 	// —— API 令牌 ——
-	"api_token.create": {Capability: CapabilityManageTokens},
-	"api_token.update": {Capability: CapabilityManageTokens},
-	"api_token.delete": {Capability: CapabilityManageTokens},
-	"api_token.list":   {Capability: CapabilityManageTokens},
-	"api_token.get":    {Capability: CapabilityManageTokens},
-	"api_token.verify": {Capability: CapabilityVerifyTokens},
+	"api_token.create":     {Capability: CapabilityManageTokens},
+	"api_token.regenerate": {Capability: CapabilityManageTokens},
+	"api_token.update":     {Capability: CapabilityManageTokens},
+	"api_token.delete":     {Capability: CapabilityManageTokens},
+	"api_token.list":       {Capability: CapabilityManageTokens},
+	"api_token.get":        {Capability: CapabilityManageTokens},
+	"api_token.verify":     {Capability: CapabilityVerifyTokens},
 }
 
 // Access 返回某个方法需要的授权；第二个返回值为假表示方法未登记。

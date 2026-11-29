@@ -8,6 +8,7 @@ export interface CommandOptions<V, R> {
   label: string | ((value: V) => string);
   /** 写入所属节点（原请求回执按此节点查询）。 */
   node: string | ((value: V) => string);
+  blocked?: string;
   run: (value: V, key: string) => Promise<R>;
   onSuccess?: (result: R, value: V) => void;
   /** 版本冲突时重新读取资源。 */
@@ -32,6 +33,7 @@ export function useCommand<V = void, R = unknown>(options: CommandOptions<V, R>)
   const run = useCallback(async (value: V): Promise<R | undefined> => {
     if (inflight.current) return undefined;
     const o = saved.current;
+    if (o.blocked) return undefined;
     const label = typeof o.label === 'function' ? o.label(value) : o.label;
     const node = typeof o.node === 'function' ? o.node(value) : o.node;
     const key = newKey();

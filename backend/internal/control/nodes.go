@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jkfujr/opsd/internal/httpapi"
@@ -15,6 +16,32 @@ import (
 
 func (s *Server) ListNodes(w http.ResponseWriter, r *http.Request, _ httpapi.ListNodesParams) {
 	items, err := s.nodes(r.Context())
+	if err == nil && access(r.Context()) == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		var workers sync.WaitGroup
+		slots := make(chan struct{}, 8)
+		for i := range items {
+			if !items[i].Connected || items[i].RevokedAt != nil {
+				continue
+			}
+			workers.Go(func() {
+				select {
+				case slots <- struct{}{}:
+					defer func() { <-slots }()
+				case <-ctx.Done():
+					return
+				}
+				var result struct {
+					SourceCapabilities *[]string `json:"source_capabilities"`
+				}
+				if e := s.node.Call(ctx, items[i].Id, "api.capabilities", map[string]bool{"source_capabilities": true}, &result); e == nil {
+					items[i].SourceCapabilities = result.SourceCapabilities
+				}
+			})
+		}
+		workers.Wait()
+	}
 	s.result(w, r, 200, httpapi.NodeList{Items: items}, err)
 }
 

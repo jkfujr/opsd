@@ -149,9 +149,74 @@ func (s *Server) GetOpenAPISpec(w http.ResponseWriter, r *http.Request) {
 func (s *Server) GetAPIDocumentation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OPSD API v2</title><link rel="stylesheet" href="/api/v2/docs-assets/swagger-ui.css"></head><body><form id="authentication" style="padding:16px;font:14px system-ui"><label>Bearer 令牌 <input id="token" type="password" autocomplete="off"></label> <button type="submit">打开接口文档</button><span id="error" role="status"></span></form><div id="swagger-ui"></div><script src="/api/v2/docs-assets/swagger-ui-bundle.js"></script><script>
-let bearer='',csrf='';
-async function openDocs(){const headers=bearer?{Authorization:'Bearer '+bearer}:{};const response=await fetch('/api/v2/openapi.json',{headers,credentials:bearer?'omit':'same-origin'});if(!response.ok){let p=await response.json();document.getElementById('error').textContent=p.detail||'请登录或填写令牌';return;}if(!bearer){let s=await fetch('/api/v2/auth/sessions/current');if(s.ok)csrf=(await s.json()).csrf_token;}
-SwaggerUIBundle({spec:await response.json(),dom_id:'#swagger-ui',persistAuthorization:false,validatorUrl:null,tryItOutEnabled:false,queryConfigEnabled:false,requestInterceptor:request=>{if(new URL(request.url,location.href).origin!==location.origin)throw Error('仅支持当前节点');if(bearer){request.headers.Authorization='Bearer '+bearer;request.credentials='omit';}else{request.credentials='same-origin';if(!['GET','HEAD'].includes(request.method))request.headers['X-CSRF-Token']=csrf;}return request;}});document.getElementById('error').textContent='';}
+let bearer='';
+const nodePath='/nodes/{node_id}';
+const targetRules=[
+  ['/storage-root','manage_storage_root'], ['/tasks/','run_task'], ['/engines/{engine_id}/containers/','manage_container'],
+  ['/engines/{engine_id}/compose-projects/','manage_compose'], ['/firewall/','manage_firewall'], ['/firewall','manage_firewall'],
+  ['/public-addresses','manage_public'], ['/configuration','manage_identity'], ['/account/actions','read_account'], ['/account','manage_identity'],
+  ['/api-tokens','manage_tokens'], ['/database-instances','manage_database'], ['/terminal','terminal']
+];
+function targetGuard(session,nodes,archive,storage){return {wrapComponents:{execute:(Original,system)=>function TargetExecute(props){
+  const {path,method}=props;
+  const suffix=path.startsWith(nodePath)?path.slice(nodePath.length):null;
+  const read=method==='get'||method==='head';
+  const cap=read&&!suffix?.startsWith('/api-tokens')?null:path==='/monitoring/config'?'manage_monitoring':
+    path.startsWith('/storage/')?'write_storage':
+    suffix===''&&method==='patch'?'manage_identity':targetRules.find(([prefix])=>suffix?.startsWith(prefix))?.[1];
+  const reason=system.React.useSyncExternalStore(system.getStore().subscribe,()=>{
+    if(!cap)return '';
+    const parameter=name=>props.specSelectors.parameterWithMeta([path,method],name,'path')?.get('value');
+    const body=()=>{try{return JSON.parse(props.oas3Selectors.requestBodyValue(path,method));}catch{return null;}};
+    let ids;
+    if(cap==='manage_monitoring'){
+      const config=body();
+      if(!config)return '请填写请求正文';
+      if(config.enabled===false&&!archive)return '目标权限暂不可用';
+      ids=[(config.enabled===false?archive.node_id:config.node_id)||session.local_node_id];
+    }else if(path==='/storage/targets/{id}'){
+      ids=[body()?.node_id];
+    }else if(path.startsWith('/storage/targets/{id}/')){
+      const id=parameter('id');
+      if(!id)return '请填写存储目标';
+      if(!storage.has(id))return '目标权限暂不可用';
+      ids=[storage.get(id)];
+    }else if(path==='/storage/pools/preview'){
+      const members=body()?.nodes;
+      if(!Array.isArray(members)||!members.length)return '请填写成员节点';
+      ids=members.map(member=>member?.node_id);
+    }else if(path==='/storage/pools'||path==='/storage/pools/{id}/ec'){
+      const id=path==='/storage/pools'?body()?.plan_id:parameter('id');
+      ids=[typeof id==='string'&&id.includes('_')?id.split('_',1)[0]:null];
+    }else ids=[parameter('node_id')];
+    for(const id of ids){
+      if(!id)return '请选择目标节点';
+      if(id===session.local_node_id)continue;
+      const target=nodes.get(id);
+      if(target?.revoked_at)return '目标节点已撤销';
+      if(target&&!target.connected)return '目标节点离线';
+      if(!target?.source_capabilities)return '目标权限暂不可用';
+      if(!target.source_capabilities.includes(cap))return '目标未授权';
+    }
+    return '';
+  });
+  const react=system.React;
+  return react.createElement(react.Fragment,null,react.createElement(Original,{...props,disabled:props.disabled||!!reason}),
+    reason&&react.createElement('p',{role:'status'},reason));
+}}};}
+async function openDocs(){
+  const token=bearer,headers=token?{Authorization:'Bearer '+token}:{};
+  const response=await fetch('/api/v2/openapi.json',{headers,credentials:token?'omit':'same-origin'});
+  if(!response.ok){let p=await response.json();document.getElementById('error').textContent=p.detail||'请登录或填写令牌';return;}
+  const plugins=[];let csrf='';
+  if(!token){
+    const read=async path=>{try{const res=await fetch('/api/v2'+path,{signal:AbortSignal.timeout(3000)});if(res.ok)return await res.json();}catch{}};
+    const [session,list,archive,storage]=await Promise.all(['/auth/sessions/current','/nodes','/monitoring/config','/storage/targets'].map(read));
+    if(session){csrf=session.csrf_token;plugins.push(()=>targetGuard(session,new Map(list?.items.map(node=>[node.id,node])),archive,new Map(storage?.items.map(target=>[target.id,target.node_id]))));}
+  }
+  SwaggerUIBundle({spec:await response.json(),dom_id:'#swagger-ui',persistAuthorization:false,validatorUrl:null,tryItOutEnabled:false,queryConfigEnabled:false,plugins,requestInterceptor:request=>{if(new URL(request.url,location.href).origin!==location.origin)throw Error('仅支持当前节点');if(token){request.headers.Authorization='Bearer '+token;request.credentials='omit';}else{request.credentials='same-origin';if(!['GET','HEAD'].includes(request.method))request.headers['X-CSRF-Token']=csrf;}return request;}});
+  document.getElementById('error').textContent='';
+}
 document.getElementById('authentication').onsubmit=e=>{e.preventDefault();bearer=document.getElementById('token').value.trim();openDocs().catch(()=>document.getElementById('error').textContent='读取失败，请重试');};openDocs().catch(()=>{});
 </script></body></html>`)
 }

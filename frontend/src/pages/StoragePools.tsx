@@ -4,6 +4,7 @@ import { Plus, Server, Trash2 } from 'lucide-react';
 import { call, enc, get, isUnknown } from '../api/http';
 import type { Operation, Schemas } from '../api/types';
 import { useCommand } from '../app/commands';
+import { useTargetPermissions } from '../app/permissions';
 import { invalidateResource } from '../app/query';
 import { useNodes } from '../app/queries';
 import { useSession } from '../app/session';
@@ -90,13 +91,19 @@ function CreatePool({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<Preview>({ name: '', nodes: [emptyMember(), emptyMember(), emptyMember()], port_offset: 0, ec_enabled: false });
   const [credentials, setCredentials] = useState<Create['credentials']>({ access_key: '', secret_key: '' });
   const [plan, setPlan] = useState<Plan>();
+  const permission = useTargetPermissions();
+  const targets = plan ? [plan.owner_node_id] : form.nodes.map((m) => m.node_id).filter(Boolean);
+  const denied = targets.map((id) => ({ id, reason: permission(id, 'write_storage') })).find((m) => m.reason);
+  const blocked = denied && `${names.find((n) => n.id === denied.id)?.name ?? denied.id} · ${denied.reason}`;
   const preview = useCommand<Preview, Plan>({
     label: '预览存储池', node: session.local_node_id, success: false,
+    blocked,
     run: async (input) => (await call<Plan>('POST', '/storage/pools/preview', { body: input })).data,
     onSuccess: setPlan,
   });
   const create = useCommand<Create, Operation>({
     label: '创建存储池', node: plan?.owner_node_id ?? session.local_node_id,
+    blocked,
     run: async (body, key) => (await call<Operation>('POST', '/storage/pools', { body, key })).data,
     onSuccess: () => { invalidateResource('storage'); onClose(); },
   });
@@ -107,9 +114,10 @@ function CreatePool({ onClose }: { onClose: () => void }) {
   return <Dialog open onClose={onClose} title="创建集群 S3 池" width={700} footer={<>
     <Button variant="ghost" onClick={plan ? () => { setPlan(undefined); create.reset(); } : onClose}>{plan ? '返回配置' : '取消'}</Button>
     {plan
-      ? <Button variant="primary" busy={create.busy} disabled={!canCreate} onClick={() => void create.run({ plan_id: plan.plan_id, credentials })}>确认创建</Button>
-      : <Button variant="primary" busy={preview.busy} disabled={!valid} onClick={() => void preview.run(form)}>预览配额</Button>}
+      ? <Button variant="primary" busy={create.busy} disabled={!canCreate} blocked={blocked} onClick={() => void create.run({ plan_id: plan.plan_id, credentials })}>确认创建</Button>
+      : <Button variant="primary" busy={preview.busy} disabled={!valid} blocked={blocked} onClick={() => void preview.run(form)}>预览配额</Button>}
   </>}>
+    {blocked && <Notice tone="info">{blocked}</Notice>}
     {plan ? <div className="stack">
       {plan.nodes.map((m) => <Card className="db-card" key={m.node_id}>
         <strong>{names.find((n) => n.id === m.node_id)?.name ?? m.private_ip}</strong>

@@ -4,6 +4,7 @@ import { CircleCheck, HardDrive, Pencil, Plus, ScanLine } from 'lucide-react';
 import { call, enc, getVersioned, newKey } from '../api/http';
 import type { StorageCheck, StorageProbe, StorageTarget, StorageTargetInput } from '../api/types';
 import { useNodes, useStorageTargets } from '../app/queries';
+import { useTargetPermissions } from '../app/permissions';
 import { useCommand } from '../app/commands';
 import { useSession } from '../app/session';
 import { invalidateResource } from '../app/query';
@@ -33,12 +34,14 @@ export function Storage() {
 }
 
 function TargetCard({ t, onEdit }: { t: StorageTarget; onEdit: () => void }) {
+  const blocked = useTargetPermissions()(t.node_id, 'write_storage');
   const [probePrefix, setProbePrefix] = useState(t.connection_check?.prefix ?? '');
   const [prefix, setPrefix] = useState(t.check?.prefix ?? 'opsd/');
   const path = `/storage/targets/${enc(t.id)}`;
   const probe = useCommand<void, StorageProbe>({
     label: '探测 S3 连接',
     node: t.node_id,
+    blocked,
     success: (r) => r.state === 'ready' ? 'S3 连接正常' : false,
     run: async (_v, key) => {
       const cur = await getVersioned<StorageTarget>(path);
@@ -49,6 +52,7 @@ function TargetCard({ t, onEdit }: { t: StorageTarget; onEdit: () => void }) {
   const check = useCommand<void, StorageCheck>({
     label: '检查监控归档',
     node: t.node_id,
+    blocked,
     success: (r) => r.state === 'ready' ? '归档检查通过' : false,
     run: async (_v, key) => {
       const cur = await getVersioned<StorageTarget>(path);
@@ -78,13 +82,14 @@ function TargetCard({ t, onEdit }: { t: StorageTarget; onEdit: () => void }) {
         </dl>
         <div className="row">
           <Input mono value={probePrefix} onChange={(e) => setProbePrefix(e.target.value)} style={{ flex: 1, minWidth: 0 }} placeholder="列举前缀（可空）" aria-label="列举前缀" />
-          <Button size="sm" icon={<ScanLine />} busy={probe.busy} disabled={!t.enabled} onClick={() => void probe.run()}>探测</Button>
-          <Button size="sm" variant="ghost" icon={<Pencil />} onClick={onEdit}>编辑</Button>
+          <Button size="sm" icon={<ScanLine />} busy={probe.busy} disabled={!t.enabled} blocked={blocked} onClick={() => void probe.run()}>探测</Button>
+          <Button size="sm" variant="ghost" icon={<Pencil />} blocked={blocked} onClick={onEdit}>编辑</Button>
         </div>
         <div className="row">
           <Input mono value={prefix} onChange={(e) => setPrefix(e.target.value)} style={{ flex: 1, minWidth: 0 }} placeholder="归档前缀" aria-label="归档前缀" />
-          <Button size="sm" icon={ok ? <CircleCheck /> : <ScanLine />} busy={check.busy} disabled={!t.enabled || !prefix} onClick={() => void check.run()}>归档检查</Button>
+          <Button size="sm" icon={ok ? <CircleCheck /> : <ScanLine />} busy={check.busy} disabled={!t.enabled || !prefix} blocked={blocked} onClick={() => void check.run()}>归档检查</Button>
         </div>
+        {blocked && <span className="muted">{blocked}</span>}
       </Card>
     </motion.div>
   );
@@ -96,6 +101,7 @@ function TargetDialog({ open, target, onClose }: { open: boolean; target?: Stora
   const nodes = useNodes();
   const [id, setId] = useState('');
   const [form, setForm] = useState<StorageTargetInput>({ endpoint: '', bucket: '', region: '', access_style: 'path', dedicated_bucket: true, node_id: session.local_node_id, name: '', enabled: true });
+  const blocked = useTargetPermissions()(form.node_id, 'write_storage');
   const [credMode, setCredMode] = useState<'same' | 'split'>('same');
   const [cred, setCred] = useState({ receive: { ...emptyCred }, store: { ...emptyCred }, compact: { ...emptyCred } });
   const [etag, setEtag] = useState<string | undefined>();
@@ -118,6 +124,7 @@ function TargetDialog({ open, target, onClose }: { open: boolean; target?: Stora
   const save = useCommand<void, StorageTarget>({
     label: target ? '保存存储目标' : '添加存储目标',
     node: form.node_id,
+    blocked,
     run: async (_v, key) => {
       const { ca_pem = '', ...fields } = form;
       const body = { ...fields, ...(ca_pem !== (target?.ca_pem ?? '') ? { ca_pem } : {}), ...(credentials ? { credentials } : {}) };
@@ -135,7 +142,8 @@ function TargetDialog({ open, target, onClose }: { open: boolean; target?: Stora
   );
   return (
     <Dialog open={open} onClose={onClose} width={640} title={target ? `编辑 ${target.name}` : '添加存储目标'}
-      footer={<><Button variant="ghost" onClick={onClose}>取消</Button><Button variant="primary" busy={save.busy} disabled={!valid} onClick={() => void save.run()}>保存</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>取消</Button><Button variant="primary" busy={save.busy} disabled={!valid} blocked={blocked} onClick={() => void save.run()}>保存</Button></>}>
+      {blocked && <Notice tone="info">{blocked}</Notice>}
       <div className="form-grid">
         <Field label="名称"><Input value={form.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
         <Field label="所属节点"><Select value={form.node_id} disabled={!!target} onChange={(e) => set('node_id', e.target.value)}>{(nodes.data?.items ?? []).filter((n) => !n.revoked_at).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</Select></Field>

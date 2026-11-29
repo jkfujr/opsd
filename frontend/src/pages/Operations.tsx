@@ -5,6 +5,7 @@ import { ListChecks, RefreshCw } from 'lucide-react';
 import { enc, get } from '../api/http';
 import type { Operation } from '../api/types';
 import { useNodes, useOperationsHistory } from '../app/queries';
+import { useOperationPermission } from '../app/permissions';
 import { decide } from '../app/ops';
 import { confirm } from '../app/confirm';
 import { toast } from '../app/toast';
@@ -32,7 +33,7 @@ export function Operations() {
       <div className="toolbar">
         <Segmented value={module} onChange={setModule} options={modules.map((m) => ({ value: m.value, label: m.label }))} />
         <span className="spacer" />
-        <Select value={node} onChange={(e) => setNode(e.target.value)} style={{ width: 200 }}><option value="">全部节点</option>{(nodes.data?.items ?? []).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</Select>
+        <Select value={node} onChange={(e) => setNode(e.target.value)} style={{ width: 200 }}><option value="">全部节点</option>{(nodes.data?.items ?? []).map((n) => <option key={n.id} value={n.id}>{n.name}{n.revoked_at ? '（已撤销）' : ''}</option>)}</Select>
         <IconButton label="刷新" onClick={() => void q.refetch()}>{q.isFetching ? <Spinner /> : <RefreshCw />}</IconButton>
       </div>
       {!!q.data?.unavailable?.length && <Notice tone="warn">{q.data.unavailable.length} 个节点的记录暂时无法读取</Notice>}
@@ -62,9 +63,10 @@ export function Operations() {
 function OperationSheet({ id, onClose, names }: { id: string | null; onClose: () => void; names: Map<string, string> }) {
   const q = useQuery({ queryKey: ['operations', 'detail', id], queryFn: ({ signal }) => get<Operation>(`/operations/${enc(id!)}`, { signal }), enabled: !!id, refetchInterval: (query) => (query.state.data && !isTerminal(query.state.data) ? 2000 : false) });
   const o = q.data;
+  const blocked = useOperationPermission(o);
   const [busy, setBusy] = useState<string | null>(null);
   const act = async (action: 'confirm' | 'cancel' | 'recover' | 'resolve', title: string, body: string) => {
-    if (!o || !(await confirm({ title, body, confirmLabel: '继续', danger: action === 'cancel' }))) return;
+    if (!o || blocked || !(await confirm({ title, body, confirmLabel: '继续', danger: action === 'cancel' }))) return;
     setBusy(action);
     try { await decide(o, action); void q.refetch(); } catch (e) { toast(errorText(e), 'bad'); } finally { setBusy(null); }
   };
@@ -72,9 +74,10 @@ function OperationSheet({ id, onClose, names }: { id: string | null; onClose: ()
     <Sheet open={!!id} onClose={onClose} width={760} title={o ? operationTitle(o) : '操作'} sub={o ? `${names.get(o.node_id) ?? o.node_id} · ${fullTime(o.created_at)}` : undefined} icon={o && <Dot tone={operationTone(o.state)} live={!isTerminal(o)} />}
       footer={o && !isTerminal(o) ? (
         <>
-          {o.state === 'awaiting_confirmation' && <Button variant="primary" busy={busy === 'confirm'} onClick={() => void act('confirm', '确认保留此变更？', '确认后将不再自动恢复。')}>确认保留</Button>}
-          {o.state === 'attention_required' && <><Button busy={busy === 'recover'} onClick={() => void act('recover', '重新处理？', '只继续尚未完成的步骤。')}>重新处理</Button><Button busy={busy === 'resolve'} onClick={() => void act('resolve', '接受当前状态？', '操作以“已人工处理”结束。')}>接受现状</Button></>}
-          {(o.state === 'accepted' || o.state === 'prepared' || (o.subject === 'task_run' && o.state === 'applying')) && <Button variant="danger" busy={busy === 'cancel'} onClick={() => void act('cancel', '取消操作？', '尚未完成的部分不会继续执行。')}>取消</Button>}
+          {blocked && <span className="muted">{blocked}</span>}
+          {o.state === 'awaiting_confirmation' && <Button variant="primary" busy={busy === 'confirm'} blocked={blocked} onClick={() => void act('confirm', '确认保留此变更？', '确认后将不再自动恢复。')}>确认保留</Button>}
+          {o.state === 'attention_required' && <><Button busy={busy === 'recover'} blocked={blocked} onClick={() => void act('recover', '重新处理？', '只继续尚未完成的步骤。')}>重新处理</Button><Button busy={busy === 'resolve'} blocked={blocked} onClick={() => void act('resolve', '接受当前状态？', '操作以“已人工处理”结束。')}>接受现状</Button></>}
+          {(o.state === 'accepted' || o.state === 'prepared' || (o.subject === 'task_run' && o.state === 'applying')) && <Button variant="danger" busy={busy === 'cancel'} blocked={blocked} onClick={() => void act('cancel', '取消操作？', '尚未完成的部分不会继续执行。')}>取消</Button>}
         </>
       ) : undefined}>
       {q.isError && <ErrorNotice error={q.error} retry={() => void q.refetch()} />}
