@@ -187,6 +187,23 @@ func (n *Node) buildDatabaseWorkflow(ctx context.Context, id string, input Datab
 	}
 	c, d := input.Cluster, input.Change
 	out := databaseWorkflow{Steps: []databaseWorkflowStep{}}
+	add := func(ref DatabaseRef, a protocol.DatabaseAction) {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", id, len(out.Steps))))
+		out.Steps = append(out.Steps, databaseWorkflowStep{Ref: ref, Action: a, ID: ref.NodeID + "_" + hex.EncodeToString(sum[:]), State: "pending"})
+	}
+	if d.Kind == "configure_proxy_routes" {
+		for _, preview := range d.RoutingTargets {
+			for _, ref := range c.Proxies {
+				if ref.NodeID == preview.NodeID && ref.InstanceID == preview.InstanceID {
+					ref.InstanceRevision = preview.InstanceRevision
+					action := preview.Action
+					add(ref, protocol.DatabaseAction{Kind: "proxy_route", Routing: &action})
+				}
+			}
+		}
+		out.Built = true
+		return out, nil
+	}
 	var source DatabaseRef
 	for _, ref := range c.Members {
 		if ref.NodeID == n.ID {
@@ -217,23 +234,6 @@ func (n *Node) buildDatabaseWorkflow(ctx context.Context, id string, input Datab
 			return out, e
 		}
 		hash = result.PasswordHash
-	}
-	add := func(ref DatabaseRef, a protocol.DatabaseAction) {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", id, len(out.Steps))))
-		out.Steps = append(out.Steps, databaseWorkflowStep{Ref: ref, Action: a, ID: ref.NodeID + "_" + hex.EncodeToString(sum[:]), State: "pending"})
-	}
-	if d.Kind == "configure_proxy_routes" {
-		for _, preview := range d.RoutingTargets {
-			for _, ref := range c.Proxies {
-				if ref.NodeID == preview.NodeID && ref.InstanceID == preview.InstanceID {
-					ref.InstanceRevision = preview.InstanceRevision
-					action := preview.Action
-					add(ref, protocol.DatabaseAction{Kind: "proxy_route", Routing: &action})
-				}
-			}
-		}
-		out.Built = true
-		return out, nil
 	}
 	proxy := func(kind string) {
 		for _, p := range d.Proxies {
@@ -519,6 +519,19 @@ func (n *Node) advanceDatabase(ctx context.Context, op *Operation, plain []byte)
 	request.FlowID = op.ID
 	request.CoordinatorEpoch = op.CoordinatorEpoch
 	if step.State == "pending" {
+		if step.Action.Kind == "proxy_route" && op.Action == "configure_proxy_routes" {
+			if flow.Request == "resolve" {
+				op.State, op.Error = protocol.ResolvedManually, nil
+				_ = n.persistDatabaseWorkflow(ctx, op, flow)
+				return
+			}
+			if err := n.checkPendingProxyCapacity(ctx, op.ResourceID, plain, flow.Index); err != nil {
+				op.State, op.Error = protocol.AttentionRequired, wireError(err)
+				flow.Request = ""
+				_ = n.persistDatabaseWorkflow(ctx, op, flow)
+				return
+			}
+		}
 		step.State = "intent"
 		op.State = protocol.Applying
 		if n.persistDatabaseWorkflow(ctx, op, flow) != nil {
@@ -680,6 +693,37 @@ func (n *Node) advanceDatabase(ctx context.Context, op *Operation, plain []byte)
 		_ = n.persistDatabaseWorkflow(ctx, op, flow)
 	}
 }
+
+func (n *Node) checkPendingProxyCapacity(ctx context.Context, resource string, plain []byte, index int) error {
+	var input DatabaseSubmission
+	if err := json.Unmarshal(plain, &input); err != nil {
+		return err
+	}
+	change := input.Change
+	if change.Routing == nil || index >= len(change.RoutingTargets) {
+		return fault("conflict", "代理操作缺少对应的预览目标")
+	}
+	current, err := n.DatabaseCluster(ctx, resource)
+	if err != nil {
+		return err
+	}
+	if !routingPolicyMatches(current, *change.Routing) {
+		return fault("conflict", "数据库成员已变化，请重新预览代理路由")
+	}
+	if len(change.RoutingTargets) < len(current.Proxies) && (current.ProxyRouting == nil || routingVersion(*current.ProxyRouting) != routingVersion(*change.Routing)) {
+		return fault("conflict", "代理策略已变化，请重新预览")
+	}
+	for _, target := range change.RoutingTargets[index:] {
+		if !slices.ContainsFunc(current.Proxies, func(ref DatabaseRef) bool {
+			return ref.NodeID == target.NodeID && ref.InstanceID == target.InstanceID
+		}) {
+			return fault("conflict", "代理目标已变化，请重新预览")
+		}
+	}
+	members, proxies := n.readConnectionCapacity(ctx, current, &change.Routing.Hostgroups)
+	_, err = connectionCapacity(current, change.Routing, members, proxies, change.RoutingTargets[index:], 0, len(change.RoutingTargets) == 1)
+	return err
+}
 func (n *Node) decideDatabase(ctx context.Context, method string, d OperationDecision, op Operation) (Operation, error) {
 	if op.Revision != d.ExpectedRevision || op.State != protocol.AttentionRequired {
 		return op, fault("conflict", "数据库操作阶段已经变化")
@@ -722,20 +766,9 @@ func mustJSON(v any) json.RawMessage {
 	return b
 }
 
-// databaseResourceKeyFromSubmission 返回提交体的资源键（Galera 身份 + 库名）。
-// 只有建库与删库参与细粒度互斥，其他变更返回空串。
+// 同一 Galera 的路由操作串行，建库和删库按库名互斥。
 func databaseResourceKeyFromSubmission(input DatabaseSubmission) string {
-	if input.Change.Kind != "create_database" && input.Change.Kind != "delete_database" {
-		return ""
-	}
-	if input.Change.Database == "" {
-		return ""
-	}
-	cluster := input.Cluster.ClusterID
-	if cluster == "" {
-		cluster = input.Change.Cluster
-	}
-	return cluster + "\x1f" + input.Change.Database
+	return databaseChangeResourceKey(input.Change.Kind, input.Cluster.ClusterID, input.Change.Cluster, input.Change.Database)
 }
 
 // databaseSchemaExists 实时读回目标集群上该库是否存在。

@@ -599,6 +599,9 @@ func (m Manager) Observe(ctx context.Context, a protocol.DatabaseAction, step st
 			out.Satisfied = len(selected) > 0
 			for _, u := range selected {
 				out.Satisfied = out.Satisfied && u["password"] == a.PasswordHash && u["active"] == "1" && int(number(u["default_hostgroup"])) == a.Hostgroup
+				if a.Shared != nil {
+					out.Satisfied = out.Satisfied && u["transaction_persistent"] == "1" && int(number(u["max_connections"])) >= a.Shared.ConnectionLimit()
+				}
 			}
 		}
 		return out, nil

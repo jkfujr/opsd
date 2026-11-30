@@ -44,7 +44,16 @@ func (n *Node) sharedDispatch(ctx context.Context, origin, method string, body j
 		}
 		return n.exportShared(ctx, q)
 	case "shared.bootstrap":
-		return n.sharedBootstrap(ctx, origin)
+		var request sharedBootstrapRequest
+		if len(body) != 0 {
+			if err := json.Unmarshal(body, &request); err != nil {
+				return nil, err
+			}
+		}
+		if request.MaxConnections < 0 || request.MaxConnections > protocol.MaxSharedSQLConnections {
+			return nil, fault("invalid_request", "共享 SQL 账号连接上限无效")
+		}
+		return n.sharedBootstrap(ctx, origin, request.MaxConnections)
 	case "shared.flush":
 		store, err := n.sharedStore(ctx)
 		if err == nil {
@@ -59,12 +68,17 @@ func (n *Node) sharedDispatch(ctx context.Context, origin, method string, body j
 	return nil, fault("invalid_request", "未知共享数据操作")
 }
 
+type sharedBootstrapRequest struct {
+	MaxConnections int `json:"max_connections,omitempty"`
+}
+
 type sharedAccess struct {
-	Secret       Secret      `json:"secret"`
-	Source       DatabaseRef `json:"source"`
-	PasswordHash string      `json:"password_hash"`
-	MonitorHash  string      `json:"monitor_hash"`
-	Ready        bool        `json:"ready"`
+	Secret         Secret      `json:"secret"`
+	Source         DatabaseRef `json:"source"`
+	PasswordHash   string      `json:"password_hash"`
+	MonitorHash    string      `json:"monitor_hash"`
+	Ready          bool        `json:"ready"`
+	MaxConnections int         `json:"max_connections,omitempty"`
 }
 
 func (n *Node) sealSharedAccess(ctx context.Context, node string, local SharedLocal) (sharedAccess, error) {
@@ -77,7 +91,7 @@ func (n *Node) sealSharedAccess(ctx context.Context, node string, local SharedLo
 	return sharedAccess{Secret: secret, Source: local.AccountSource, PasswordHash: databaseengine.NativePassword(local.Access.Password), MonitorHash: databaseengine.NativePassword(local.Monitor.Password)}, err
 }
 
-func (n *Node) sharedBootstrap(ctx context.Context, node string) (Secret, error) {
+func (n *Node) sharedBootstrap(ctx context.Context, node string, limit int) (Secret, error) {
 	state := n.sharedState()
 	if state == nil || state.Phase != "active" {
 		return Secret{}, sharedsql.ErrUnavailable
@@ -92,11 +106,19 @@ func (n *Node) sharedBootstrap(ctx context.Context, node string) (Secret, error)
 		if e != nil {
 			return Secret{}, e
 		}
-		if e = n.checkSharedConnections(ctx, current); e != nil {
+		limits, e := n.sharedConnectionLimits(ctx)
+		if e != nil {
+			return Secret{}, e
+		}
+		limits[node] = limit
+		if e = n.checkSharedConnections(ctx, current, limits); e != nil {
 			return Secret{}, e
 		}
 		local := SharedLocal{DataKey: state.DataKey, Binding: state.Binding, Cluster: current, Phase: "active", Access: Credentials{Username: protocol.SharedUsername(node), Password: identity.Random()}, Monitor: Credentials{Username: protocol.SharedMonitorUser(node), Password: identity.Random()}}
 		for _, ref := range current.Members {
+			if protocol.SharedSQLConnectionLimit(limit) != protocol.DefaultSharedSQLConnections && limits[ref.NodeID] == 0 {
+				continue
+			}
 			if e := n.Call(ctx, ref.NodeID, "ping", nil, nil); e == nil {
 				local.AccountSource = ref
 				break
@@ -109,6 +131,7 @@ func (n *Node) sharedBootstrap(ctx context.Context, node string) (Secret, error)
 		if e != nil {
 			return Secret{}, e
 		}
+		access.MaxConnections = limit
 		object = sharedObject("access", node, 1, access)
 		if e = s.Transact(ctx, n.ID, false, func(t *sharedsql.Tx) error {
 			if _, e := t.Object(ctx, "revocation", node); e == nil {
@@ -127,14 +150,33 @@ func (n *Node) sharedBootstrap(ctx context.Context, node string) (Secret, error)
 	if err = json.Unmarshal(object.Body, &access); err != nil {
 		return Secret{}, err
 	}
-	if access.Ready {
+	if access.Ready && protocol.SharedSQLConnectionLimit(access.MaxConnections) >= protocol.SharedSQLConnectionLimit(limit) {
 		return access.Secret, nil
 	}
 	if access.Source.NodeID == "" {
 		return Secret{}, fmt.Errorf("节点账号缺少原维护目标")
 	}
-	action := protocol.DatabaseAction{Kind: "shared_database", ClusterID: state.Binding.GaleraID, Shared: &protocol.SharedDatabaseAction{Mode: "provision", Cluster: n.cluster, Database: state.Binding.Database, NodeID: node, PasswordHash: access.PasswordHash, MonitorHash: access.MonitorHash}}
-	ready, err := n.ensureDatabaseStep(ctx, access.Source, stepID(access.Source.NodeID, "shared-maintenance/"+n.cluster+"/"+state.Binding.Database+"/provision/"+node), action)
+	if protocol.SharedSQLConnectionLimit(limit) > protocol.SharedSQLConnectionLimit(access.MaxConnections) {
+		current, err := n.DatabaseCluster(ctx, state.Binding.ClusterID)
+		if err != nil {
+			return Secret{}, err
+		}
+		limits, err := n.sharedConnectionLimits(ctx)
+		if err != nil {
+			return Secret{}, err
+		}
+		if limits[access.Source.NodeID] == 0 {
+			return Secret{}, fault("unsupported", "账号维护节点需要先更新 OPSD")
+		}
+		limits[node] = limit
+		if err = n.checkSharedConnections(ctx, current, limits); err != nil {
+			return Secret{}, err
+		}
+		access.MaxConnections = limit
+	}
+	action := protocol.DatabaseAction{Kind: "shared_database", ClusterID: state.Binding.GaleraID, Shared: &protocol.SharedDatabaseAction{Mode: "provision", Cluster: n.cluster, Database: state.Binding.Database, NodeID: node, PasswordHash: access.PasswordHash, MonitorHash: access.MonitorHash, MaxConnections: access.MaxConnections}}
+	key := sharedAccountStep("shared-maintenance/"+n.cluster+"/"+state.Binding.Database+"/provision/"+node, access.MaxConnections)
+	ready, err := n.ensureDatabaseStep(ctx, access.Source, stepID(access.Source.NodeID, key), action)
 	if err != nil {
 		return Secret{}, err
 	}
@@ -172,7 +214,9 @@ func (n *Node) RecoverSharedState(ctx context.Context) error {
 		return err
 	}
 	var high uint64
-	err = s.DB.QueryRowContext(ctx, "SELECT sequence FROM shared_watermarks WHERE owner=?", n.ID).Scan(&high)
+	readCtx, finish := s.ObserveRead(ctx)
+	err = s.DB.QueryRowContext(readCtx, "SELECT sequence FROM shared_watermarks WHERE owner=?", n.ID).Scan(&high)
+	finish(err)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
@@ -294,6 +338,7 @@ func redactedSharedStatus(status SharedStatus) SharedStatus {
 		Phase:         status.Phase,
 		State:         status.State,
 		ProxyReady:    status.ProxyReady,
+		SQLMaxOpen:    status.SQLMaxOpen,
 		PolicyVersion: status.PolicyVersion,
 	}
 }

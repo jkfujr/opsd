@@ -185,6 +185,8 @@ Compose 集合为 `/compose-projects`，详情位于 `/nodes/{node_id}/engines/{
 
 `GET /database-clusters/{id}/proxy-routing` 返回受管策略和各代理本机排序、应用状态及采集时间。`POST …/proxy-routing/previews` 发送 `expected_revision/enabled/automatic` 和可选 `backends`，首次从实际数据库地址与代理配置导入，返回完整策略、目标动作及差异；`POST …/proxy-routing/actions` 原样提交预览并附请求键。版本、连接配置或指纹变化时重新预览；未知应答查询原请求键和 Operation。首次接管要求全部有效成员支持 `proxy_routing_version=1`，代理所属节点可独立于数据库成员。
 
+已接管的代理可沿用策略并传入 `pool_limits`，每项填写 `node_id`、`instance_id` 和 `max_connections`。共享集群可按给定顺序预览部分代理。响应 `capacity` 按物理后端列出当前需求、目标需求、实读上限、超额和读取耗时。`allowed=false` 时可查看对应的超限或未知原因。提交后，协调节点在发出代理写入前重新读取。暂停时从原操作读取原因，条件恢复后可重新处理原操作。
+
 `GET /nodes/{node_id}/firewall/adoption` 返回当前配置、版本和指纹；既有防火墙 actions 接口使用 `action=adopt_current`、`expected_revision` 和预览 `fingerprint` 接纳当前配置。操作重新读取现场后保存两端确认状态，预览后变化返回冲突。节点配置的只读 `network_error` 报告监听不匹配；需要更改监听的更新返回 `restart_required`。
 
 ## 主题上传、SSE 与终端
@@ -284,6 +286,8 @@ scrape_configs:
 ```
 
 Accept 为 `application/openmetrics-text` 时返回 OpenMetrics，否则为 Prometheus 文本。Grafana 使用 Prometheus 数据源查询 `opsd_node_up` 及其他 `opsd_` 指标；Infinity 数据源可向 v2 JSON 地址附加 Bearer。原五分钟采集、七天历史继续服务；集中监控从启用时开始保存秒级数据，本地 30 天、S3 365 天。
+
+具备本机监控读取权限的令牌可读取 `opsd_shared_sql_` 指标。阶段直方图区分获取连接、建连、SQL 和提交，获取连接阶段包含同步建连。建连指标也包括连接池后台建立的连接。请求计数、每秒到达量峰值和在途峰值用于回放负载。本机日志逐条记录超时阶段、待获取连接数、池占用和剩余时限。
 
 ## v1 迁移
 

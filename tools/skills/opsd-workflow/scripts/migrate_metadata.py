@@ -31,6 +31,7 @@ DATABASES = {
     ("executor_dir", "executor.db"): True,
     ("data_dir", "metrics.sqlite"): False,
     ("data_dir", "monitoring/history.db"): False,
+    ("data_dir", "monitoring/shared-sql.db"): False,
 }
 DIRECTORIES = (("data_dir", "themes"), ("executor_dir", "logs"))
 EXCLUDES = ("*.bak-*", "*.pre-prune-*")

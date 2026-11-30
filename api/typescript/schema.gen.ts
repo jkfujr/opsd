@@ -3463,10 +3463,39 @@ export interface components {
             action: components["schemas"]["ProxyRouteAction"];
             changes: components["schemas"]["ProxyRouteDiff"][];
         };
+        ProxyPoolLimit: {
+            node_id: string;
+            instance_id: string;
+            max_connections: number;
+        };
+        ProxyBackendCapacity: {
+            node_id: string;
+            instance_id: string;
+            name: string;
+            host: string;
+            port: number;
+            /** Format: int64 */
+            current?: number;
+            /** Format: int64 */
+            planned?: number;
+            /** Format: int64 */
+            max_connections?: number;
+            /** Format: int64 */
+            excess?: number;
+            /** Format: int64 */
+            elapsed_ms: number;
+            error?: string;
+        };
+        ProxyRoutingCapacity: {
+            allowed: boolean;
+            backends: components["schemas"]["ProxyBackendCapacity"][];
+            error?: string;
+        };
         ProxyRoutingPreview: {
             /** Format: int64 */
             expected_revision: number;
             policy: components["schemas"]["ProxyRoutingPolicy"];
+            capacity?: components["schemas"]["ProxyRoutingCapacity"];
             targets: components["schemas"]["ProxyRoutePreview"][];
         };
         ProxyRoutingPreviewInput: {
@@ -3474,6 +3503,7 @@ export interface components {
             expected_revision: number;
             enabled: boolean;
             automatic: boolean;
+            pool_limits?: components["schemas"]["ProxyPoolLimit"][];
             backends?: components["schemas"]["ProxyBackend"][];
         };
         ProxyRankEntry: {

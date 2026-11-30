@@ -25,12 +25,13 @@ type SharedInitialize struct {
 	Database  string `json:"database"`
 }
 type sharedMigration struct {
-	Stage   string                  `json:"stage"`
-	Nodes   map[string]SharedLocal  `json:"nodes"`
-	Cursors map[string]string       `json:"cursors"`
-	Sources map[string][]string     `json:"sources"`
-	Source  DatabaseRef             `json:"source"`
-	Secrets map[string]sharedAccess `json:"secrets,omitempty"`
+	Stage          string                  `json:"stage"`
+	Nodes          map[string]SharedLocal  `json:"nodes"`
+	Cursors        map[string]string       `json:"cursors"`
+	Sources        map[string][]string     `json:"sources"`
+	Source         DatabaseRef             `json:"source"`
+	Secrets        map[string]sharedAccess `json:"secrets,omitempty"`
+	MaxConnections map[string]int          `json:"max_connections,omitempty"`
 }
 type sharedExportRequest struct {
 	Source string `json:"source"`
@@ -75,7 +76,11 @@ func (n *Node) advanceSharedInitialization(ctx context.Context, op *Operation, p
 		if err != nil {
 			return err
 		}
-		if err = n.checkSharedConnections(ctx, c); err != nil {
+		limits, err := n.sharedConnectionLimits(ctx)
+		if err != nil {
+			return err
+		}
+		if err = n.checkSharedConnections(ctx, c, limits); err != nil {
 			return err
 		}
 		if c.ProxyRouting == nil {
@@ -98,6 +103,7 @@ func (n *Node) advanceSharedInitialization(ctx context.Context, op *Operation, p
 		binding := SharedBinding{ClusterID: c.ID, GaleraID: c.ClusterID, Database: input.Database, Revision: 1, Issuer: n.ID}
 		binding.Signature = ed25519.Sign(n.signing, bindingBytes(binding))
 		migration := &sharedMigration{Stage: "freeze", Nodes: map[string]SharedLocal{}, Cursors: map[string]string{}, Sources: map[string][]string{}}
+		migration.MaxConnections = limits
 		dataKey, err := age.GenerateX25519Identity()
 		if err != nil {
 			return err
@@ -119,6 +125,13 @@ func (n *Node) advanceSharedInitialization(ctx context.Context, op *Operation, p
 			if ref.NodeID == n.ID {
 				migration.Source = ref
 				break
+			}
+		}
+		if limits[migration.Source.NodeID] == 0 {
+			for _, limit := range limits {
+				if protocol.SharedSQLConnectionLimit(limit) != protocol.DefaultSharedSQLConnections {
+					return fault("unsupported", "账号维护节点需要先更新 OPSD")
+				}
 			}
 		}
 		for id, value := range migration.Nodes {
@@ -157,9 +170,11 @@ func (n *Node) advanceSharedInitialization(ctx context.Context, op *Operation, p
 		if node != "" {
 			p.PasswordHash = databaseengine.NativePassword(m.Nodes[node].Access.Password)
 			p.MonitorHash = databaseengine.NativePassword(m.Nodes[node].Monitor.Password)
+			p.MaxConnections = m.MaxConnections[node]
 		}
 		a := protocol.DatabaseAction{Kind: "shared_database", ClusterID: state.Binding.GaleraID, Shared: p}
-		return n.ensureDatabaseStep(ctx, m.Source, stepID(m.Source.NodeID, "shared-maintenance/"+n.cluster+"/"+state.Binding.Database+"/"+mode+"/"+node), a)
+		key := sharedAccountStep("shared-maintenance/"+n.cluster+"/"+state.Binding.Database+"/"+mode+"/"+node, p.MaxConnections)
+		return n.ensureDatabaseStep(ctx, m.Source, stepID(m.Source.NodeID, key), a)
 	}
 	switch m.Stage {
 	case "freeze":
@@ -335,6 +350,7 @@ func (n *Node) advanceSharedInitialization(ctx context.Context, op *Operation, p
 					return e
 				}
 				access.Ready = true
+				access.MaxConnections = m.MaxConnections[id]
 				m.Secrets[id] = access
 			}
 			if err = save(); err != nil {

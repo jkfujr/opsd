@@ -76,9 +76,9 @@ func applySharedProxy(ctx context.Context, a protocol.DatabaseAction, stage stri
 				return e
 			}
 			if len(existing) > 0 {
-				_, err = s.ExecContext(ctx, "UPDATE mysql_users SET password=?,active=1,default_hostgroup=?,transaction_persistent=1,max_connections=2 WHERE username=?", a.Shared.PasswordHash, a.Hostgroup, user)
+				_, err = s.ExecContext(ctx, "UPDATE mysql_users SET password=?,active=1,default_hostgroup=?,transaction_persistent=1,max_connections=MAX(max_connections,?) WHERE username=?", a.Shared.PasswordHash, a.Hostgroup, a.Shared.ConnectionLimit(), user)
 			} else {
-				_, err = s.ExecContext(ctx, "INSERT INTO mysql_users(username,password,active,default_hostgroup,transaction_persistent,max_connections) VALUES(?,?,1,?,1,2)", user, a.Shared.PasswordHash, a.Hostgroup)
+				_, err = s.ExecContext(ctx, "INSERT INTO mysql_users(username,password,active,default_hostgroup,transaction_persistent,max_connections) VALUES(?,?,1,?,1,?)", user, a.Shared.PasswordHash, a.Hostgroup, a.Shared.ConnectionLimit())
 			}
 		}
 	case "runtime":

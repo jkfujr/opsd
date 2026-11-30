@@ -2050,18 +2050,21 @@ func databaseResourceKey(kind string, payload json.RawMessage) string {
 	if json.Unmarshal(payload, &submission) != nil {
 		return ""
 	}
-	if submission.Change.Kind != "create_database" && submission.Change.Kind != "delete_database" {
-		return ""
-	}
-	if submission.Change.Database == "" {
-		return ""
-	}
+	return databaseChangeResourceKey(submission.Change.Kind, submission.Cluster.ClusterID, submission.Change.Cluster, submission.Change.Database)
+}
+
+func databaseChangeResourceKey(kind, cluster, id, database string) string {
 	// Galera 集群身份才是跨节点稳定的资源标识，管理记录的 ID 不作键。
-	cluster := submission.Cluster.ClusterID
 	if cluster == "" {
-		cluster = submission.Change.Cluster
+		cluster = id
 	}
-	return cluster + "\x1f" + submission.Change.Database
+	if kind == "configure_proxy_routes" {
+		return cluster + "\x1f\x1fproxy-routing"
+	}
+	if (kind == "create_database" || kind == "delete_database") && database != "" {
+		return cluster + "\x1f" + database
+	}
+	return ""
 }
 
 // databaseChangeKind 取出数据库变更的动作名；非数据库载荷返回空串。

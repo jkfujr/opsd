@@ -37,6 +37,13 @@ type ProxyRoutingPreview struct {
 	ExpectedRevision uint64                      `json:"expected_revision"`
 	Policy           protocol.ProxyRoutingPolicy `json:"policy"`
 	Targets          []ProxyRoutePreview         `json:"targets"`
+	Capacity         *ProxyRoutingCapacity       `json:"capacity,omitempty"`
+}
+
+type ProxyPoolLimit struct {
+	NodeID         string `json:"node_id"`
+	InstanceID     string `json:"instance_id"`
+	MaxConnections int    `json:"max_connections"`
 }
 
 type ProxyRoutingPreviewInput struct {
@@ -44,6 +51,7 @@ type ProxyRoutingPreviewInput struct {
 	Enabled          bool                    `json:"enabled"`
 	Automatic        bool                    `json:"automatic"`
 	Backends         []protocol.ProxyBackend `json:"backends,omitempty"`
+	PoolLimits       []ProxyPoolLimit        `json:"pool_limits,omitempty"`
 }
 
 type ProxyRoutingStatus struct {
@@ -127,48 +135,75 @@ func (n *Node) PreviewProxyRouting(ctx context.Context, c ManagedDatabaseCluster
 			return out, err
 		}
 	}
-	observations := make([]protocol.ProxyRoutingObservation, len(c.Proxies))
 	instances := make([]DatabaseInstance, len(c.Proxies))
 	var groups *protocol.ProxyHostgroups
 	if c.ProxyRouting != nil {
 		value := c.ProxyRouting.Hostgroups
 		groups = &value
 	}
+	poolOnly := len(input.PoolLimits) > 0
+	var indexes []int
+	if poolOnly {
+		if c.ProxyRouting == nil || input.Enabled != c.ProxyRouting.Enabled || input.Automatic != c.ProxyRouting.Automatic || len(input.Backends) != 0 {
+			return out, fault("invalid_request", "调整连接上限时须沿用现有代理策略")
+		}
+		for _, limit := range input.PoolLimits {
+			index := slices.IndexFunc(c.Proxies, func(ref DatabaseRef) bool { return ref.NodeID == limit.NodeID && ref.InstanceID == limit.InstanceID })
+			if index < 0 || slices.Contains(indexes, index) || limit.MaxConnections < 1 || limit.MaxConnections > 10000000 {
+				return out, fault("invalid_request", "代理目标或连接上限无效")
+			}
+			indexes = append(indexes, index)
+		}
+		if c.CoordinatorEpoch == 0 && len(indexes) < len(c.Proxies) {
+			return out, fault("invalid_request", "此集群须同时应用所有代理")
+		}
+	} else {
+		for i := range c.Proxies {
+			indexes = append(indexes, i)
+		}
+	}
+	members, proxies := n.readConnectionCapacity(ctx, c, groups)
 	for i, ref := range c.Proxies {
-		if err := n.Call(ctx, ref.NodeID, "database.instance.get", DatabaseRPC{InstanceID: ref.InstanceID}, &instances[i]); err != nil {
-			if n.sharedActive() {
-				continue
-			}
-			return out, err
+		if proxies[i].err != nil {
+			continue
 		}
-		if err := n.Call(ctx, ref.NodeID, "database.proxy_routing.read", DatabaseRPC{InstanceID: ref.InstanceID, Hostgroups: groups}, &observations[i]); err != nil {
-			if n.sharedActive() {
-				continue
-			}
-			return out, err
-		}
+		observation := proxies[i].value
 		if groups == nil {
-			value := observations[i].Hostgroups
+			value := observation.Hostgroups
 			groups = &value
 		}
-		if observations[i].PendingChanges {
+		if !slices.Contains(indexes, i) {
+			continue
+		}
+		if observation.Hostgroups != *groups {
+			return out, fault("conflict", ref.Name+" 的代理主机组与其他代理不一致")
+		}
+		if observation.PendingChanges {
 			return out, fault("conflict", ref.Name+" 存在待应用的后端配置")
 		}
-		if observations[i].ClusterSync {
+		if observation.ClusterSync {
 			return out, fault("conflict", ref.Name+" 已启用 ProxySQL 后端配置全量同步，请先停用")
 		}
-		if observations[i].SplitRouting {
+		if observation.SplitRouting {
 			return out, fault("conflict", ref.Name+" 的查询规则包含其他读写主机组，请先调整路由")
+		}
+		readCtx, cancel := context.WithTimeout(ctx, capacityReadTimeout)
+		err := n.Call(readCtx, ref.NodeID, "database.instance.get", DatabaseRPC{InstanceID: ref.InstanceID}, &instances[i])
+		cancel()
+		if err != nil || instances[i].Revision == 0 {
+			proxies[i].err = fault("dependency_unavailable", "代理登记版本暂不可读")
 		}
 	}
 	if groups == nil {
 		return out, fault("dependency_unavailable", "尚未取得代理主机组配置")
 	}
 	policy := protocol.ProxyRoutingPolicy{Enabled: input.Enabled, Automatic: input.Automatic, Hostgroups: *groups, Backends: []protocol.ProxyBackend{}, Retired: []protocol.ProxyEndpoint{}, Accounts: []protocol.ProxyAccountBinding{}}
-	if len(input.Backends) > 0 {
+	if poolOnly {
+		policy = *c.ProxyRouting
+	} else if len(input.Backends) > 0 {
 		policy.Backends = input.Backends
 	} else {
-		for _, ref := range c.Members {
+		for i, ref := range c.Members {
 			if c.ProxyRouting != nil {
 				index := slices.IndexFunc(c.ProxyRouting.Backends, func(backend protocol.ProxyBackend) bool {
 					return backend.NodeID == ref.NodeID && backend.InstanceID == ref.InstanceID
@@ -178,45 +213,45 @@ func (n *Node) PreviewProxyRouting(ctx context.Context, c ManagedDatabaseCluster
 					continue
 				}
 			}
-			var result protocol.DatabaseReadResult
-			if err := n.Call(ctx, ref.NodeID, "database.read", DatabaseRPC{InstanceID: ref.InstanceID, Scope: "health"}, &result); err != nil {
-				return out, err
+			if members[i].err != nil {
+				capacity, _ := connectionCapacity(c, c.ProxyRouting, members, proxies, nil, 0, false)
+				return out, fault("dependency_unavailable", capacity.Error)
 			}
-			if result.State.ClusterID != c.ClusterID {
-				return out, fault("conflict", "数据库成员与实际 Galera 集群关联不一致")
-			}
-			endpoint, err := proxyEndpoint(result.State.MemberAddress)
+			endpoint, err := proxyEndpoint(members[i].value.MemberAddress)
 			if err != nil {
 				return out, fault("invalid_request", "请为 "+ref.Name+" 设置代理可达 SQL 地址")
 			}
 			policy.Backends = append(policy.Backends, protocol.ProxyBackend{ProxyEndpoint: endpoint, NodeID: ref.NodeID, InstanceID: ref.InstanceID})
 		}
 	}
-	sort.Slice(policy.Backends, func(i, j int) bool {
-		return policy.Backends[i].NodeID+policy.Backends[i].InstanceID < policy.Backends[j].NodeID+policy.Backends[j].InstanceID
-	})
-	retired := map[string]protocol.ProxyEndpoint{}
-	if c.ProxyRouting != nil {
-		for _, endpoint := range c.ProxyRouting.Retired {
-			retired[endpoint.Key()] = endpoint
-		}
-	}
-	for i, observation := range observations {
-		for _, server := range observation.Servers {
-			if policy.Hostgroups.Contains(server.Hostgroup) && !slices.ContainsFunc(policy.Backends, func(backend protocol.ProxyBackend) bool { return backend.ProxyEndpoint == server.ProxyEndpoint }) {
-				retired[server.Key()] = server.ProxyEndpoint
+	if !poolOnly {
+		sort.Slice(policy.Backends, func(i, j int) bool {
+			return policy.Backends[i].NodeID+policy.Backends[i].InstanceID < policy.Backends[j].NodeID+policy.Backends[j].InstanceID
+		})
+		retired := map[string]protocol.ProxyEndpoint{}
+		if c.ProxyRouting != nil {
+			for _, endpoint := range c.ProxyRouting.Retired {
+				retired[endpoint.Key()] = endpoint
 			}
 		}
-		for _, name := range observation.Accounts {
-			policy.Accounts = append(policy.Accounts, protocol.ProxyAccountBinding{Name: name, NodeID: c.Proxies[i].NodeID, InstanceID: c.Proxies[i].InstanceID})
+		for i, outcome := range proxies {
+			observation := outcome.value
+			for _, server := range observation.Servers {
+				if policy.Hostgroups.Contains(server.Hostgroup) && !slices.ContainsFunc(policy.Backends, func(backend protocol.ProxyBackend) bool { return backend.ProxyEndpoint == server.ProxyEndpoint }) {
+					retired[server.Key()] = server.ProxyEndpoint
+				}
+			}
+			for _, name := range observation.Accounts {
+				policy.Accounts = append(policy.Accounts, protocol.ProxyAccountBinding{Name: name, NodeID: c.Proxies[i].NodeID, InstanceID: c.Proxies[i].InstanceID})
+			}
 		}
-	}
-	for _, endpoint := range retired {
-		if !slices.ContainsFunc(policy.Backends, func(backend protocol.ProxyBackend) bool { return backend.ProxyEndpoint == endpoint }) {
-			policy.Retired = append(policy.Retired, endpoint)
+		for _, endpoint := range retired {
+			if !slices.ContainsFunc(policy.Backends, func(backend protocol.ProxyBackend) bool { return backend.ProxyEndpoint == endpoint }) {
+				policy.Retired = append(policy.Retired, endpoint)
+			}
 		}
+		sort.Slice(policy.Retired, func(i, j int) bool { return policy.Retired[i].Key() < policy.Retired[j].Key() })
 	}
-	sort.Slice(policy.Retired, func(i, j int) bool { return policy.Retired[i].Key() < policy.Retired[j].Key() })
 	if err := policy.Validate(); err != nil {
 		return out, fault("invalid_request", err.Error())
 	}
@@ -224,19 +259,38 @@ func (n *Node) PreviewProxyRouting(ctx context.Context, c ManagedDatabaseCluster
 		return out, fault("conflict", "代理后端须与已登记数据库成员对应")
 	}
 	out.Policy = policy
-	for i, ref := range c.Proxies {
-		if instances[i].Revision == 0 || observations[i].Fingerprint == "" {
+	for j, i := range indexes {
+		ref := c.Proxies[i]
+		if proxies[i].err != nil {
 			continue
 		}
-		state, _ := n.readProxyRoutingState(ctx, c.ID, ref)
-		order := initialProxyOrder(ref.NodeID, policy, observations[i], state.Order)
+		observation := proxies[i].value
+		stateCtx, cancel := context.WithTimeout(ctx, capacityReadTimeout)
+		state, _ := n.readProxyRoutingState(stateCtx, c.ID, ref)
+		cancel()
+		order := initialProxyOrder(ref.NodeID, policy, observation, state.Order)
 		if !policy.Automatic && len(state.Order) == len(policy.Backends) {
 			order = slices.Clone(state.Order)
 		}
-		action := proxyRouteAction(policy, observations[i], order)
-		changes := proxyRouteChanges(observations[i], action)
+		action := proxyRouteAction(policy, observation, order)
+		if poolOnly {
+			for k := range action.Servers {
+				server := &action.Servers[k]
+				index := slices.IndexFunc(observation.Servers, func(actual protocol.ProxyRouteServer) bool {
+					return policy.Hostgroups.Contains(actual.Hostgroup) && actual.ProxyEndpoint == server.ProxyEndpoint
+				})
+				if index < 0 {
+					return out, fault("conflict", ref.Name+" 缺少现有代理后端 "+server.Key())
+				}
+				server.Weight = observation.Servers[index].Weight
+				server.MaxConnections = input.PoolLimits[j].MaxConnections
+			}
+		}
+		changes := proxyRouteChanges(observation, action)
 		out.Targets = append(out.Targets, ProxyRoutePreview{NodeID: ref.NodeID, InstanceID: ref.InstanceID, InstanceRevision: instances[i].Revision, Action: action, Changes: changes})
 	}
+	capacity, _ := connectionCapacity(c, &policy, members, proxies, out.Targets, 0, len(indexes) == 1)
+	out.Capacity = &capacity
 	return out, nil
 }
 
@@ -310,7 +364,7 @@ func proxyRouteChanges(observation protocol.ProxyRoutingObservation, action prot
 
 func validateRoutingSubmission(input DatabaseSubmission) error {
 	c, d := input.Cluster, input.Change
-	if c.ID == "" || c.Deleted || d.Cluster != c.ID || c.Revision != d.ExpectedRevision || d.Routing == nil || (c.CoordinatorEpoch == 0 && len(d.RoutingTargets) != len(c.Proxies) || len(d.RoutingTargets) > len(c.Proxies)) {
+	if c.ID == "" || c.Deleted || d.Cluster != c.ID || c.Revision != d.ExpectedRevision || d.Routing == nil || len(d.RoutingTargets) == 0 || (c.CoordinatorEpoch == 0 && len(d.RoutingTargets) != len(c.Proxies) || len(d.RoutingTargets) > len(c.Proxies)) {
 		return fault("invalid_request", "代理路由请求无效")
 	}
 	if err := d.Routing.Validate(); err != nil {
@@ -318,6 +372,9 @@ func validateRoutingSubmission(input DatabaseSubmission) error {
 	}
 	if !routingPolicyMatches(c, *d.Routing) {
 		return fault("conflict", "代理后端与当前数据库成员不一致")
+	}
+	if len(d.RoutingTargets) < len(c.Proxies) && (c.ProxyRouting == nil || routingVersion(*c.ProxyRouting) != routingVersion(*d.Routing)) {
+		return fault("conflict", "应用部分代理时须沿用现有代理策略")
 	}
 	seen := map[string]bool{}
 	for _, target := range d.RoutingTargets {

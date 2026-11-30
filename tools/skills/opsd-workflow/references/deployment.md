@@ -28,16 +28,61 @@ py tools/skills/opsd-workflow/scripts/opsd_remote.py inspect --host root@服务�
 
 它通过 SSH 标准输入发送 UTF-8 Python 源码，避免 PowerShell 文本管道转码或补丁 CRLF。输出仅含实例路径、节点名称及地址、未结束数量、服务状态和程序版本，不读取或打印账号密码。
 
+## 共享 SQL 池与采集
+
+节点配置 `/etc/opsd/instance.json` 的 `shared_sql_max_open` 只作用于本机节点进程，缺省为 2。试点前读回 ProxySQL 前端账号、所有候选 MariaDB 应用账号以及各物理后端的容量与业务占用。已有显式账号额度足够时沿用。调整后重启 `opsd.service`，从启动日志核对配置，从打开的池指标核对实际值。回退 8 条试点时恢复原配置并重启该节点。
+
+在实际节点上用相同整秒时间窗导出原记录。起点包含，终点排除。系统时间按 RFC3339 指明时区。
+
+```bash
+/opt/opsd/bin/opsd data sql-observations --from '2026-12-01T00:00:00Z' --to '2026-12-02T00:00:00Z' > shared-sql.ndjson
+```
+
+把五台的原始文件和一份汇总放入同一验收目录。到达按共享 SQL 操作开始计数，分段耗时与超时按结束秒计数，分段 p95 取直方图分桶上界。汇总列出缺秒、有效池秒数、进程起点和实际最大连接数，可核对 2 与 8 的不同窗口。
+
+```powershell
+py tools/skills/opsd-workflow/scripts/shared_sql_review.py artifacts/dev3/C001.ndjson artifacts/dev3/C041.ndjson artifacts/dev3/C052.ndjson artifacts/dev3/C054.ndjson artifacts/dev3/C091.ndjson
+```
+
 ## 续传与更新
 
 ```powershell
 py tools/skills/opsd-workflow/scripts/opsd_remote.py upload --host root@服务器 --identity F:/keys/服务器 --local-file artifacts/opsd-linux-amd64 --remote-file /opt/opsd/bin/opsd.next
-py tools/skills/opsd-workflow/scripts/opsd_remote.py update --host root@服务器 --identity F:/keys/服务器 --config /etc/opsd/instance.json --candidate /opt/opsd/bin/opsd.next --require /root/opsd-required.json
+py tools/skills/opsd-workflow/scripts/opsd_remote.py preflight --host root@服务器 --identity F:/keys/服务器 --config /etc/opsd/instance.json --candidate /opt/opsd/bin/opsd.next --rollback /opt/opsd/bin/opsd.previous --require /root/opsd-release.json
+py tools/skills/opsd-workflow/scripts/opsd_remote.py update --host root@服务器 --identity F:/keys/服务器 --config /etc/opsd/instance.json --candidate /opt/opsd/bin/opsd.next --rollback /opt/opsd/bin/opsd.previous --require /root/opsd-release.json --request opsd-20261130-c041
+py tools/skills/opsd-workflow/scripts/opsd_remote.py status --host root@服务器 --identity F:/keys/服务器 --config /etc/opsd/instance.json --request opsd-20261130-c041
 ```
 
 upload 先读取候选路径，首次使用 SFTP `put` 创建文件，已有普通文件使用 `reput` 续传，不碰正在运行的程序。只对同一来源工件和已确定归属的候选路径续传；工件变化时使用新的候选路径。传输失败不自动重发，读取错误后再决定是否续传。中断续传结束后核对完整候选文件与 CI 工件一致；校验不符时保持当前程序，完整重传候选文件。
 
-update 在停服前使用候选程序执行 `opsd capability check --config`，按 `--require` 清单核对现有配置的有效授权。清单是「来源节点 ID → 必需能力数组」的 JSON 对象。根分区对普通用户可用空间低于 2 GiB、候选程序拒绝配置、清单无法读取、格式错误或必需授权缺失时，更新在停服前退出。停服前后检查未结束操作，再原位替换程序、恢复两个服务并读回。
+在目标机分别预置可执行的候选和回退文件。回退工件使用当前运行版本的完整文件；`update` 核对实际进程、安装文件和回退工件，再预置同文件系统上的替换文件。根分区对普通用户可用空间至少为 2 GiB，两项在途计数都须为 0。
+
+`preflight` 和 `update` 使用同一份发布清单。`checks` 按发布所需的业务路径填写来源、目标、操作、[服务端登记的能力](../../../../backend/internal/cluster/capability.go)及两工件各自的允许或拒绝预期。清单可含多个目标，本次只核对指定目标。两工件分别执行 `opsd capability check --require`，检查有效授权和拒绝项。当前进程的启动日志必须与实例配置逐项相符。`grants` 的 `--require` 仍采用原有的「来源节点 ID → 必需能力数组」。
+
+```json
+{
+  "checks": [
+    {
+      "source": "11111111111111111111111111111111",
+      "target": "22222222222222222222222222222222",
+      "operation": "删除容器",
+      "capability": "manage_container",
+      "candidate": true,
+      "rollback": true
+    }
+  ],
+  "budget": {
+    "acceptance": 300,
+    "steps": [
+      [{"name": "容器操作及原回执读回", "seconds": 45, "command": ["/usr/local/sbin/check-opsd-container"]}]
+    ]
+  }
+}
+```
+
+`budget.steps` 的外层按顺序执行，同一组的步骤并行。每项指定名称、时限和目标机命令参数数组，命令从环境变量 `OPSD_RELEASE_REQUEST` 读取本次请求 ID。发布清单由目标机的执行账号持有，组和其他用户没有写权限。预检按串行相加、并行取最大值输出所需时长和余量。正向默认 60 秒（停服 45、替换 2、启动 8、读回 5），回退预留 30 秒，同次中断上限 90 秒。功能验收默认从首次停服起 300 秒。预置默认 260 秒，SSH 命令传输和丢失应答后的原回执读取各留 15 秒。每个子步骤使用本步和上级时限中的较早截止。
+
+发布回执位于实例配置旁的 `release-receipts/<请求 ID>/status.json`，包含计划、阶段耗时、服务恢复和回退结果。功能验收失败后的回退单独计时。SSH 断开、命令超时或回执缺失时，读取原请求 ID 和实际服务状态。回执为 `running`、`unknown`、`rolled_back` 或 `recovery_required` 时暂停后续节点，按原记录处理当前节点。
 
 新装、重复安装和使用新版候选的更新会将 `/etc/opsd` 统一为 `root:opsd 0750` 并移除该目录的扩展及默认 ACL。新装的 `instance.json` 为 `root:opsd 0640`，`storage-root` 内的记录为 root 私有。更新在授权检查通过后、停服前处理目录。自定义配置目录由部署方管理。
 

@@ -20704,6 +20704,102 @@
           "changes"
         ]
       },
+      "ProxyPoolLimit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "string"
+          },
+          "max_connections": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          }
+        },
+        "required": [
+          "node_id",
+          "instance_id",
+          "max_connections"
+        ]
+      },
+      "ProxyBackendCapacity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "current": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "planned": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "excess": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "instance_id",
+          "name",
+          "host",
+          "port",
+          "elapsed_ms"
+        ]
+      },
+      "ProxyRoutingCapacity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProxyBackendCapacity"
+            }
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowed",
+          "backends"
+        ]
+      },
       "ProxyRoutingPreview": {
         "type": "object",
         "additionalProperties": false,
@@ -20714,6 +20810,9 @@
           },
           "policy": {
             "$ref": "#/components/schemas/ProxyRoutingPolicy"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/ProxyRoutingCapacity"
           },
           "targets": {
             "type": "array",
@@ -20741,6 +20840,14 @@
           },
           "automatic": {
             "type": "boolean"
+          },
+          "pool_limits": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ProxyPoolLimit"
+            }
           },
           "backends": {
             "type": "array",

@@ -32,6 +32,16 @@ go -C backend test -c -o ../artifacts/shared-storage.test ./internal/control
 (cd backend/internal/control && sudo env OPSD_DATABASE_TEST=1 ../../../artifacts/shared-storage.test -test.run '^TestSharedStorageNativeMigrationAndRecovery$' -test.v -test.timeout=8m)
 ```
 
+共享 SQL 容量与分段观测复核使用以下命令。原生用例同时校验账号实际额度和本机落盘；发布前复核仍使用同提交的 CI 工件。
+
+```bash
+CGO_ENABLED=1 go -C backend test -race ./internal/cluster ./internal/sharedsql ./internal/storage ./internal/installation
+CGO_ENABLED=1 go -C backend test -c -race -o ../artifacts/shared-storage-race.test ./internal/control
+(cd backend/internal/control && sudo env OPSD_DATABASE_TEST=1 ../../../artifacts/shared-storage-race.test -test.run '^TestSharedStorageNativeMigrationAndRecovery$' -test.v -test.timeout=8m)
+```
+
+2026-12-01 · dev.3 候选 · 独立 `OPSD-CI`。已验证：历史上限 512、实读 100 与预算 122 的冲突；默认 2 和配置 8、代理与 MariaDB 账号额度及原 20 条保留；四段超时、实际驱动读超时、逐秒落盘及缺秒。未验证：生产高峰和 C052 的 8 条试运行。
+
 ```bash
 go -C backend test -c -o ../artifacts/firewall-native.test ./internal/firewall
 sudo env OPSD_NATIVE_TRUST=1 artifacts/firewall-native.test -test.run '^TestPeerTrustNativeNetwork$' -test.v

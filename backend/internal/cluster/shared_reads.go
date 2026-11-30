@@ -33,8 +33,10 @@ func (n *Node) readSharedHistory(ctx context.Context, targets []string, q Histor
 	}
 	failed := map[string]bool{}
 	for _, owner := range targets {
-		rows, e := s.DB.QueryContext(ctx, "SELECT body FROM shared_records WHERE owner=? AND kind='metrics' AND created_at>=? AND created_at<=? ORDER BY created_at", owner, q.From.UTC(), q.To.UTC())
+		readCtx, finish := s.ObserveRead(ctx)
+		rows, e := s.DB.QueryContext(readCtx, "SELECT body FROM shared_records WHERE owner=? AND kind='metrics' AND created_at>=? AND created_at<=? ORDER BY created_at", owner, q.From.UTC(), q.To.UTC())
 		if e != nil {
+			finish(e)
 			failed[owner] = true
 			continue
 		}
@@ -60,6 +62,7 @@ func (n *Node) readSharedHistory(ctx context.Context, targets []string, q Histor
 			e = rows.Err()
 		}
 		rows.Close()
+		finish(e)
 		if e != nil {
 			failed[owner] = true
 		}
@@ -75,8 +78,10 @@ func (n *Node) archivedSharedOperations(ctx context.Context, owner string, q Lis
 	if q.Limit < 1 || q.Limit > 100 {
 		q.Limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, "SELECT r.body FROM shared_records r WHERE r.owner=? AND r.kind='operation' AND NOT EXISTS(SELECT 1 FROM shared_records newer WHERE newer.owner=r.owner AND newer.kind=r.kind AND newer.object_id=r.object_id AND newer.sequence>r.sequence)", owner)
+	readCtx, finish := s.ObserveRead(ctx)
+	rows, err := s.DB.QueryContext(readCtx, "SELECT r.body FROM shared_records r WHERE r.owner=? AND r.kind='operation' AND NOT EXISTS(SELECT 1 FROM shared_records newer WHERE newer.owner=r.owner AND newer.kind=r.kind AND newer.object_id=r.object_id AND newer.sequence>r.sequence)", owner)
 	if err != nil {
+		finish(err)
 		return out, err
 	}
 	latest := map[string]Operation{}
@@ -102,11 +107,14 @@ func (n *Node) archivedSharedOperations(ctx context.Context, owner string, q Lis
 		err = rows.Err()
 	}
 	rows.Close()
+	finish(err)
 	if err != nil {
 		return out, err
 	}
-	rows, err = s.DB.QueryContext(ctx, "SELECT body,coordinator,epoch FROM shared_flows WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4),'$.operation.node_id'))=?", owner)
+	readCtx, finish = s.ObserveRead(ctx)
+	rows, err = s.DB.QueryContext(readCtx, "SELECT body,coordinator,epoch FROM shared_flows WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4),'$.operation.node_id'))=?", owner)
 	if err != nil {
+		finish(err)
 		return out, err
 	}
 	for rows.Next() {
@@ -127,6 +135,7 @@ func (n *Node) archivedSharedOperations(ctx context.Context, owner string, q Lis
 		err = rows.Err()
 	}
 	rows.Close()
+	finish(err)
 	if err != nil {
 		return out, err
 	}

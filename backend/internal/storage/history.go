@@ -16,11 +16,13 @@ import (
 )
 
 const (
-	HistoryRetention = 7 * 24 * time.Hour
-	HistoryBatch     = 128
-	HistoryPage      = 256
-	HistoryDBBytes   = 32 << 20
-	HistoryWALBytes  = 4 << 20
+	HistoryRetention          = 7 * 24 * time.Hour
+	HistoryBatch              = 128
+	HistoryPage               = 256
+	HistoryDBBytes            = 32 << 20
+	HistoryWALBytes           = 4 << 20
+	SharedSQLHistoryRetention = 48 * time.Hour
+	sharedSQLHistoryDBBytes   = 128 << 20
 	// 负值区分待补写的空水位和已按升级条件退出的补写任务。
 	HistoryMirrorFromStart = -1
 	HistoryMirrorRetired   = -2
@@ -41,6 +43,25 @@ type LocalHistory struct {
 }
 
 func OpenLocalHistory(ctx context.Context, path, nodeID string) (*LocalHistory, error) {
+	return openLocalHistory(ctx, path, nodeID, history)
+}
+
+func SharedSQLHistoryPath(nodeDir string) string {
+	return filepath.Join(nodeDir, "monitoring", "shared-sql.db")
+}
+
+func OpenSharedSQLHistory(ctx context.Context, path, nodeID string) (*LocalHistory, error) {
+	return openLocalHistory(ctx, path, nodeID, sharedSQLHistory)
+}
+
+func historyMaxPages(kind Kind) int {
+	if kind == sharedSQLHistory {
+		return sharedSQLHistoryDBBytes / 4096
+	}
+	return HistoryDBBytes / 4096
+}
+
+func openLocalHistory(ctx context.Context, path, nodeID string, kind Kind) (*LocalHistory, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
@@ -51,7 +72,7 @@ func OpenLocalHistory(ctx context.Context, path, nodeID string) (*LocalHistory, 
 	if err = errors.Join(file.Chmod(0600), file.Close()); err != nil {
 		return nil, err
 	}
-	db, err := Open(ctx, path, history)
+	db, err := Open(ctx, path, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +87,7 @@ func OpenLocalHistory(ctx context.Context, path, nodeID string) (*LocalHistory, 
 	if err != nil {
 		return fail(err)
 	}
-	if pageSize != 4096 || vacuum != 2 || maxPages != HistoryDBBytes/4096 {
+	if pageSize != 4096 || vacuum != 2 || maxPages != historyMaxPages(kind) {
 		return fail(fmt.Errorf("本机历史库页大小、回收模式或容量设置不符"))
 	}
 	var owner string
@@ -153,7 +174,11 @@ func historySize(path string) (int64, error) {
 }
 
 func (h *LocalHistory) Page(ctx context.Context, from, to int64, limit int) ([]HistoryRow, error) {
-	return historyRows(ctx, h.reader, "history_samples", from, to, limit)
+	return LocalHistoryPage(ctx, h.reader, from, to, limit)
+}
+
+func LocalHistoryPage(ctx context.Context, db *sql.DB, from, to int64, limit int) ([]HistoryRow, error) {
+	return historyRows(ctx, db, "history_samples", from, to, limit)
 }
 
 func LegacyHistoryPage(ctx context.Context, db *sql.DB, from, to int64, limit int) ([]HistoryRow, error) {

@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jkfujr/opsd/internal/protocol"
 )
 
 const SchemaVersion = 2
-const MaxConnections = 2
 const MonitorConnections = 4
 
 var ErrConflict = errors.New("共享状态已经变化")
@@ -33,8 +33,9 @@ var ErrUnavailable = errors.New("共享数据库当前不可写")
 var ErrCommitUnknown = errors.New("共享事务提交结果未知，请查询原请求")
 
 type Store struct {
-	DB      *sql.DB
-	Cluster string
+	DB           *sql.DB
+	Cluster      string
+	observations *Observations
 }
 type Object struct {
 	Kind, ID, Identity string
@@ -42,8 +43,8 @@ type Object struct {
 	Body               json.RawMessage
 }
 type Flow struct {
-	ID          string          `json:"id"`
-	ResourceID  string          `json:"resource_id"`
+	ID         string `json:"id"`
+	ResourceID string `json:"resource_id"`
 	// ResourceKey 是比 resource_id 更细的资源标识（如 Galera 身份 + 库名）；
 	// 为空表示该流程不参与细粒度互斥。
 	ResourceKey string          `json:"resource_key,omitempty"`
@@ -64,7 +65,10 @@ type Receipt struct {
 type Tx struct{ *sql.Tx }
 
 // Open 只连接本机代理；结构迁移由维护入口以独立账号完成。
-func Open(ctx context.Context, address, user, password, database, cluster string) (*Store, error) {
+func Open(ctx context.Context, address, user, password, database, cluster string, maxOpen int, observers ...*Observations) (*Store, error) {
+	if maxOpen < 1 || maxOpen > protocol.MaxSharedSQLConnections {
+		return nil, fmt.Errorf("共享 SQL 池连接上限无效")
+	}
 	host, _, err := net.SplitHostPort(address)
 	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
 		return nil, fmt.Errorf("共享数据库须连接本机 ProxySQL")
@@ -82,16 +86,24 @@ func Open(ctx context.Context, address, user, password, database, cluster string
 	c.WriteTimeout = 5 * time.Second
 	c.RejectReadOnly = true
 	c.Params = map[string]string{"wsrep_sync_wait": "1", "time_zone": "'+00:00'"}
+	var observability *Observations
+	if len(observers) > 0 && observers[0] != nil {
+		observability = observers[0]
+		c.DialFunc = dialObservedSQL
+	}
 	connector, err := mysql.NewConnector(c)
 	if err != nil {
 		return nil, err
 	}
+	if observability != nil {
+		connector = observedConnector{Connector: connector, metrics: observability}
+	}
 	db := sql.OpenDB(connector)
-	db.SetMaxOpenConns(MaxConnections)
-	db.SetMaxIdleConns(MaxConnections)
+	db.SetMaxOpenConns(maxOpen)
+	db.SetMaxIdleConns(protocol.DefaultSharedSQLConnections)
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(time.Minute)
-	s := &Store{DB: db, Cluster: cluster}
+	s := &Store{DB: db, Cluster: cluster, observations: observability}
 	if _, err = s.Phase(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -121,10 +133,12 @@ func Initialize(ctx context.Context, db *sql.DB, cluster string) error {
 	_, err := s.Phase(ctx)
 	return err
 }
-func (s *Store) Phase(ctx context.Context) (string, error) {
-	var cluster, phase string
+func (s *Store) Phase(ctx context.Context) (phase string, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
+	var cluster string
 	var version int
-	err := s.DB.QueryRowContext(ctx, "SELECT cluster_id,schema_version,phase FROM shared_metadata WHERE id=1").Scan(&cluster, &version, &phase)
+	err = s.DB.QueryRowContext(ctx, "SELECT cluster_id,schema_version,phase FROM shared_metadata WHERE id=1").Scan(&cluster, &version, &phase)
 	if err != nil {
 		return "", err
 	}
@@ -133,8 +147,11 @@ func (s *Store) Phase(ctx context.Context) (string, error) {
 	}
 	return phase, nil
 }
-func (s *Store) Transact(ctx context.Context, node string, preparing bool, fn func(*Tx) error) error {
+func (s *Store) Transact(ctx context.Context, node string, preparing bool, fn func(*Tx) error) (result error) {
+	ctx, timing := s.observe(ctx, 1)
+	defer func() { timing.finish(ctx, result) }()
 	for attempt := 0; attempt < 3; attempt++ {
+		timing.enter(sqlAcquire)
 		tx, err := s.DB.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -165,10 +182,14 @@ func (s *Store) Transact(ctx context.Context, node string, preparing bool, fn fu
 			}
 			return err
 		}
+		timing.enter(sqlCommit)
 		if err = tx.Commit(); err != nil {
 			var server *mysql.MySQLError
 			if errors.As(err, &server) && server.Number == 1213 {
 				continue
+			}
+			if timing != nil {
+				timing.timedOut = sqlTimeout(err)
 			}
 			return fmt.Errorf("%w：%v", ErrCommitUnknown, err)
 		}
@@ -199,10 +220,14 @@ func object(ctx context.Context, q rowQuery, kind, id string) (Object, error) {
 	o.Identity = identity.String
 	return o, err
 }
-func (s *Store) Object(ctx context.Context, kind, id string) (Object, error) {
+func (s *Store) Object(ctx context.Context, kind, id string) (_ Object, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	return object(ctx, s.DB, kind, id)
 }
-func (s *Store) Objects(ctx context.Context, kind string) ([]Object, error) {
+func (s *Store) Objects(ctx context.Context, kind string) (_ []Object, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	rows, err := s.DB.QueryContext(ctx, "SELECT id,revision,COALESCE(identity_key,''),body FROM shared_objects WHERE kind=? ORDER BY id", kind)
 	if err != nil {
 		return nil, err
@@ -275,13 +300,16 @@ func (t *Tx) SaveReceipt(ctx context.Context, r Receipt) error {
 	_, err := t.ExecContext(ctx, "INSERT INTO shared_requests(origin,actor,request_key,digest,kind,resource_id,result,created_at) VALUES(?,?,?,?,?,?,?,COALESCE(?,CURRENT_TIMESTAMP(6)))", r.Origin, r.Actor, r.Key, r.Digest, r.Kind, r.ResourceID, []byte(r.Result), at)
 	return err
 }
-func (s *Store) Receipt(ctx context.Context, r Receipt) (Receipt, error) {
+func (s *Store) Receipt(ctx context.Context, r Receipt) (result Receipt, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	var digest string
-	err := s.DB.QueryRowContext(ctx, "SELECT digest,kind,resource_id,result,created_at FROM shared_requests WHERE origin=? AND actor=? AND request_key=?", r.Origin, r.Actor, r.Key).Scan(&digest, &r.Kind, &r.ResourceID, &r.Result, &r.CreatedAt)
+	err = s.DB.QueryRowContext(ctx, "SELECT digest,kind,resource_id,result,created_at FROM shared_requests WHERE origin=? AND actor=? AND request_key=?", r.Origin, r.Actor, r.Key).Scan(&digest, &r.Kind, &r.ResourceID, &r.Result, &r.CreatedAt)
 	if err == nil && r.Digest != "" && digest != r.Digest {
 		return r, ErrConflict
 	}
 	if errors.Is(err, sql.ErrNoRows) {
+		observation(ctx).enter(sqlAcquire)
 		return r, legacyReceipt(ctx, s.DB, r)
 	}
 	return r, err
@@ -322,7 +350,9 @@ func (t *Tx) CreateFlow(ctx context.Context, f Flow) error {
 	_, err := t.ExecContext(ctx, "INSERT INTO shared_flows(id,resource_id,resource_key,coordinator,epoch,revision,lease_until,terminal,body) VALUES(?,?,?,?,?,?,TIMESTAMPADD(SECOND,15,CURRENT_TIMESTAMP(6)),?,?)", f.ID, f.ResourceID, f.ResourceKey, f.Coordinator, f.Epoch, f.Revision, f.Terminal, []byte(f.Body))
 	return err
 }
-func (s *Store) Flow(ctx context.Context, id string) (Flow, error) {
+func (s *Store) Flow(ctx context.Context, id string) (_ Flow, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	return flow(ctx, s.DB, id)
 }
 func (t *Tx) Flow(ctx context.Context, id string) (Flow, error) {
@@ -333,7 +363,9 @@ func flow(ctx context.Context, q rowQuery, id string) (Flow, error) {
 	err := q.QueryRowContext(ctx, "SELECT id,resource_id,coordinator,epoch,revision,terminal,body FROM shared_flows WHERE id=?", id).Scan(&f.ID, &f.ResourceID, &f.Coordinator, &f.Epoch, &f.Revision, &f.Terminal, &f.Body)
 	return f, err
 }
-func (s *Store) Flows(ctx context.Context) ([]Flow, error) {
+func (s *Store) Flows(ctx context.Context) (_ []Flow, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	rows, err := s.DB.QueryContext(ctx, "SELECT id,resource_id,coordinator,epoch,revision,terminal,body FROM shared_flows WHERE terminal=0 ORDER BY id")
 	if err != nil {
 		return nil, err
@@ -377,7 +409,9 @@ func (s *Store) Claim(ctx context.Context, id, node string) error {
 		return err
 	})
 }
-func (s *Store) CheckFlow(ctx context.Context, id, node string, epoch uint64) error {
+func (s *Store) CheckFlow(ctx context.Context, id, node string, epoch uint64) (err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	return checkFlow(ctx, s.DB, id, node, epoch)
 }
 func (t *Tx) CheckFlow(ctx context.Context, id, node string, epoch uint64) error {
@@ -412,7 +446,9 @@ func (s *Store) PutRecord(ctx context.Context, id, owner, kind, object string, s
 		return err
 	})
 }
-func (s *Store) Records(ctx context.Context, owner, kind, object, after string, limit int) ([]json.RawMessage, error) {
+func (s *Store) Records(ctx context.Context, owner, kind, object, after string, limit int) (_ []json.RawMessage, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	query := "SELECT body FROM shared_records WHERE owner=? AND kind=? AND id>?"
 	args := []any{owner, kind, after}
 	if object != "" {
@@ -436,15 +472,19 @@ func (s *Store) Records(ctx context.Context, owner, kind, object, after string, 
 	}
 	return out, rows.Err()
 }
-func (s *Store) Latest(ctx context.Context, owner, kind, object string) (json.RawMessage, error) {
+func (s *Store) Latest(ctx context.Context, owner, kind, object string) (_ json.RawMessage, err error) {
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	var body json.RawMessage
-	err := s.DB.QueryRowContext(ctx, "SELECT body FROM shared_records WHERE owner=? AND kind=? AND object_id=? ORDER BY sequence DESC LIMIT 1", owner, kind, object).Scan(&body)
+	err = s.DB.QueryRowContext(ctx, "SELECT body FROM shared_records WHERE owner=? AND kind=? AND object_id=? ORDER BY sequence DESC LIMIT 1", owner, kind, object).Scan(&body)
 	return body, err
 }
 
 func (s *Store) PruneMetrics(ctx context.Context) error {
+	readCtx, finish := s.ObserveRead(ctx)
 	var expired int
-	err := s.DB.QueryRowContext(ctx, "SELECT 1 FROM shared_records WHERE kind='metrics' AND created_at<UTC_DATE()-INTERVAL 7 DAY LIMIT 1").Scan(&expired)
+	err := s.DB.QueryRowContext(readCtx, "SELECT 1 FROM shared_records WHERE kind='metrics' AND created_at<UTC_DATE()-INTERVAL 7 DAY LIMIT 1").Scan(&expired)
+	finish(err)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -465,6 +505,8 @@ func (s *Store) FlowResourceState(ctx context.Context, key string) (inFlight, to
 	if key == "" {
 		return 0, 0, nil
 	}
+	ctx, finish := s.ObserveRead(ctx)
+	defer func() { finish(err) }()
 	err = s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(terminal=0),0), COUNT(*) FROM shared_flows WHERE resource_key=?`, key).Scan(&inFlight, &total)
 	return inFlight, total, err
 }

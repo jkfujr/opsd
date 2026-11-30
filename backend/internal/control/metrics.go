@@ -76,7 +76,13 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 			body.WriteString(line)
 		}
 	}
-	if strings.Contains(r.Header.Get("Accept"), "application/openmetrics-text") {
+	openMetrics := strings.Contains(r.Header.Get("Accept"), "application/openmetrics-text")
+	if a.Token.Has("monitoring", "read") {
+		if config, err := s.node.Config(ctx); err == nil && a.Token.Allows("monitoring", "read", s.node.ID, config.Region) {
+			s.node.WriteSharedSQLMetrics(&body, label("node_id", s.node.ID), openMetrics)
+		}
+	}
+	if openMetrics {
 		w.Header().Set("Content-Type", "application/openmetrics-text; version=1.0.0; charset=utf-8")
 		body.WriteString("# EOF\n")
 	} else {

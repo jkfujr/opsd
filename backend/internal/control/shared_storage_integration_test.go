@@ -3,12 +3,12 @@
 package control
 
 import (
-	"net/http"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +22,7 @@ import (
 	"github.com/jkfujr/opsd/internal/protocol"
 	"github.com/jkfujr/opsd/internal/requeststate"
 	"github.com/jkfujr/opsd/internal/sharedsql"
+	"github.com/jkfujr/opsd/internal/storage"
 )
 
 func TestSharedStorageNativeMigrationAndRecovery(t *testing.T) {
@@ -185,6 +186,15 @@ func TestSharedStorageNativeMigrationAndRecovery(t *testing.T) {
 	if err = json.Unmarshal(storedPolicy, &savedPolicy); err != nil || savedPolicy.TrustPolicyState != policy {
 		t.Fatal("共享库未保留最新互信策略", err)
 	}
+	var sqlMetrics strings.Builder
+	b.node.WriteSharedSQLMetrics(&sqlMetrics, `node_id="shared-fixture"`, false)
+	for _, phase := range []string{"acquire", "connect", "sql", "commit"} {
+		prefix := fmt.Sprintf("opsd_shared_sql_phase_seconds_count{node_id=\"shared-fixture\",phase=%q} ", phase)
+		if !strings.Contains(sqlMetrics.String(), prefix) || strings.Contains(sqlMetrics.String(), prefix+"0\n") {
+			t.Fatal("真实共享数据库没有记录阶段", phase)
+		}
+	}
+	t.Log("共享 SQL 的获取连接、建连、SQL 和提交均已产生样本")
 	public, err := b.node.PublicAddresses(t.Context(), b.node.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -195,9 +205,49 @@ func TestSharedStorageNativeMigrationAndRecovery(t *testing.T) {
 	}
 	waitDatabase(t, "本机公网配置补入共享库", 15*time.Second, func() bool {
 		var revision uint64
-		return sharedDB.QueryRow("SELECT revision FROM opsd_core.shared_objects WHERE kind='address' AND id=?", b.node.ID).Scan(&revision) == nil && revision == public.Revision
+		var body []byte
+		var saved cluster.PublicAddresses
+		err := sharedDB.QueryRow("SELECT revision,body FROM opsd_core.shared_objects WHERE kind='address' AND id=?", b.node.ID).Scan(&revision, &body)
+		return err == nil && revision >= public.Revision && json.Unmarshal(body, &saved) == nil &&
+			saved.IPv4.Mode == "manual" && len(saved.IPv4.Addresses) == 1 && saved.IPv4.Addresses[0] == "8.8.4.4"
 	})
 	nativeSharedSQL(t, f, b)
+	current, err := b.node.DatabaseCluster(t.Context(), definition.ID)
+	if err != nil || current.ProxyRouting == nil {
+		t.Fatal("共享代理策略未就绪", err)
+	}
+	member := current.Members[0]
+	var originalCapacity []byte
+	if err = sharedDB.QueryRow("SELECT body FROM opsd_core.shared_objects WHERE kind='database_capacity' AND id=?", member.NodeID+"/"+member.InstanceID).Scan(&originalCapacity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sharedDB.Exec("UPDATE opsd_core.shared_objects SET body='512' WHERE kind='database_capacity' AND id=?", member.NodeID+"/"+member.InstanceID); err != nil {
+		t.Fatal(err)
+	}
+	var liveLimit int
+	if err = sharedDB.QueryRow("SELECT @@GLOBAL.max_connections").Scan(&liveLimit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sharedDB.Exec("SET GLOBAL max_connections=100"); err != nil {
+		t.Fatal(err)
+	}
+	var capacityPreview cluster.ProxyRoutingPreview
+	previewInput := map[string]any{"expected_revision": current.Revision, "enabled": current.ProxyRouting.Enabled, "automatic": current.ProxyRouting.Automatic}
+	previewPath := "/api/v2/database-clusters/" + current.ID + "/proxy-routing/previews"
+	if code := apiCall(t, admin, b.web.URL, "POST", previewPath, "", "", csrf, previewInput, &capacityPreview); code != 200 || capacityPreview.Capacity == nil || capacityPreview.Capacity.Allowed {
+		t.Fatal("实时超限未反映在预览", code, capacityPreview.Capacity)
+	}
+	for _, row := range capacityPreview.Capacity.Backends {
+		if row.NodeID == member.NodeID && (row.MaxConnections == nil || *row.MaxConnections != 100 || row.Excess == nil || *row.Excess <= 0) {
+			t.Fatal("预览沿用了旧历史上限", capacityPreview.Capacity)
+		}
+	}
+	if _, err = sharedDB.Exec("SET GLOBAL max_connections=?", liveLimit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sharedDB.Exec("UPDATE opsd_core.shared_objects SET body=? WHERE kind='database_capacity' AND id=?", originalCapacity, member.NodeID+"/"+member.InstanceID); err != nil {
+		t.Fatal(err)
+	}
 	restartA := stopDatabaseEntry(t, a)
 	var existingAccess cluster.Secret
 	if err = b.node.Call(t.Context(), c.node.ID, "shared.bootstrap", nil, &existingAccess); err != nil {
@@ -206,24 +256,35 @@ func TestSharedStorageNativeMigrationAndRecovery(t *testing.T) {
 	joining := openAPINode(t, "新加入节点", "美国", 1, 1)
 	joinAPINodes(t, b, joining)
 	var joinedAccess cluster.Secret
+	joinPool := map[string]int{"max_connections": 8}
+	if err = joining.node.Call(t.Context(), b.node.ID, "shared.bootstrap", joinPool, &joinedAccess); err == nil {
+		t.Fatal("缺少实读后端上限时签发了首次接入资料")
+	}
+	restartA(services[0])
 	waitDatabase(t, "新成员取得数据库接入资料", time.Minute, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 		defer cancel()
-		err = joining.node.Call(ctx, b.node.ID, "shared.bootstrap", nil, &joinedAccess)
+		err = joining.node.Call(ctx, b.node.ID, "shared.bootstrap", joinPool, &joinedAccess)
 		return err == nil
 	})
 	var repeatedAccess cluster.Secret
 	waitDatabase(t, "备用成员取得新成员资料并复用账号", 15*time.Second, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 		defer cancel()
-		return joining.node.Call(ctx, c.node.ID, "shared.bootstrap", nil, &repeatedAccess) == nil
+		return joining.node.Call(ctx, c.node.ID, "shared.bootstrap", joinPool, &repeatedAccess) == nil
 	})
+	var joinedLimit int
+	if err = sharedDB.QueryRow("SELECT max_user_connections FROM mysql.user WHERE User=? AND Host='%'",
+		protocol.SharedUsername(joining.node.ID)).Scan(&joinedLimit); err != nil || joinedLimit != 8 {
+		t.Fatal("首次接入未使用目标节点的 8 条账号上限", joinedLimit, err)
+	}
 	firstAccess, _ := json.Marshal(joinedAccess)
 	secondAccess, _ := json.Marshal(repeatedAccess)
 	if string(firstAccess) != string(secondAccess) || joining.node.SharedStatus(t.Context()).Binding == nil {
 		t.Fatal("重复引导改变新成员接入资料或丢失绑定")
 	}
-	current, err := b.node.DatabaseCluster(t.Context(), definition.ID)
+	restartA = stopDatabaseEntry(t, a)
+	current, err = b.node.DatabaseCluster(t.Context(), definition.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,10 +352,24 @@ func TestSharedStorageNativeMigrationAndRecovery(t *testing.T) {
 		var count int
 		return db.QueryRow("SELECT COUNT(*) FROM mysql.user WHERE User IN (?,?)", protocol.SharedUsername(c.node.ID), protocol.SharedMonitorUser(c.node.ID)).Scan(&count) == nil && count == 0
 	})
+	var nodeDBPath string
+	if err = b.node.DB.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&nodeDBPath); err != nil {
+		t.Fatal(err)
+	}
+	waitDatabase(t, "运行节点落盘共享 SQL 秒级观测", 15*time.Second, func() bool {
+		history, e := storage.ReadOnly(t.Context(), storage.SharedSQLHistoryPath(filepath.Dir(nodeDBPath)))
+		if e != nil {
+			return false
+		}
+		defer history.Close()
+		var count int
+		e = history.QueryRow("SELECT COUNT(*) FROM history_samples WHERE json_extract(body,'$.pool_ready')=1 AND json_extract(body,'$.max_open')=2 AND json_extract(body,'$.arrivals[0]')>0").Scan(&count)
+		return e == nil && count > 0
+	})
 	output := filepath.Join("..", "..", "..", "artifacts")
 	_ = os.MkdirAll(output, 0755)
-	perNode := sharedsql.MaxConnections + sharedsql.MonitorConnections
-	report, _ := json.MarshalIndent(map[string]any{"nodes": 3, "joining_node": true, "local_proxies": 3, "installed_proxy": 1, "reused_proxies": 2, "migration": true, "original_receipt": true, "shared_policy": true, "address_upload": true, "coordinator_handoff": true, "accepted_step_reused": true, "proxy_recovery": true, "account_revocation": true, "new_proxy_connections_per_backend": map[int]int{4: 4 * perNode, 10: 10 * perNode, 40: 40 * perNode}}, "", "  ")
+	perNode := protocol.DefaultSharedSQLConnections + sharedsql.MonitorConnections
+	report, _ := json.MarshalIndent(map[string]any{"nodes": 3, "joining_node": true, "local_proxies": 3, "installed_proxy": 1, "reused_proxies": 2, "migration": true, "original_receipt": true, "shared_policy": true, "address_upload": true, "coordinator_handoff": true, "accepted_step_reused": true, "proxy_recovery": true, "account_revocation": true, "sql_observations_persisted": true, "sql_wire_timeout_recorded": true, "account_limit_8_and_existing_20": true, "new_proxy_connections_per_backend": map[int]int{4: 4 * perNode, 10: 10 * perNode, 40: 40 * perNode}}, "", "  ")
 	if err = os.WriteFile(filepath.Join(output, "shared-storage-result.json"), report, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +408,56 @@ func nativeSharedSQL(t *testing.T, f *nativeDatabases, b *apiNode) {
 	}
 	root := nativeSQL(t, f.galera[0])
 	defer root.Close()
+	action.Shared.MaxConnections = 8
+	if read, e := manager.Observe(t.Context(), action, "database"); e != nil || read.Satisfied {
+		t.Fatal("原 2 条账号不应满足 8 条要求", e)
+	}
+	apply(action)
+	var accountLimit int
+	if e := root.QueryRow("SELECT max_user_connections FROM mysql.user WHERE User=? AND Host='%'",
+		protocol.SharedUsername(nodeID)).Scan(&accountLimit); e != nil || accountLimit != 8 {
+		t.Fatal("MariaDB 应用账号 8 条未读回", accountLimit, e)
+	}
+	if _, e := root.Exec("ALTER USER '" + protocol.SharedUsername(nodeID) + "'@'%' WITH MAX_USER_CONNECTIONS 20"); e != nil {
+		t.Fatal(e)
+	}
+	apply(action)
+	if e := root.QueryRow("SELECT max_user_connections FROM mysql.user WHERE User=? AND Host='%'", protocol.SharedUsername(nodeID)).Scan(&accountLimit); e != nil || accountLimit != 20 {
+		t.Fatal("MariaDB 已有 20 条限额未保留", accountLimit, e)
+	}
+	for _, proxy := range f.proxies {
+		a := action
+		a.Kind, a.Connection, a.Hostgroup = "shared_proxy", proxy, 10
+		if read, e := manager.Observe(t.Context(), a, "memory"); e != nil || read.Satisfied {
+			t.Fatal("原 2 条代理账号不应满足 8 条要求", e)
+		}
+		apply(a)
+		pool := nativeSQL(t, proxy)
+		for _, layer := range []string{"mysql_users", "runtime_mysql_users", "disk.mysql_users"} {
+			if e := pool.QueryRow("SELECT max_connections FROM "+layer+" WHERE username=?", protocol.SharedUsername(nodeID)).Scan(&accountLimit); e != nil || accountLimit != 8 {
+				pool.Close()
+				t.Fatal("代理账号 8 条未读回", layer, accountLimit, e)
+			}
+		}
+		if _, e := pool.Exec("UPDATE mysql_users SET max_connections=20 WHERE username=?", protocol.SharedUsername(nodeID)); e != nil {
+			pool.Close()
+			t.Fatal(e)
+		}
+		if _, e := pool.Exec("LOAD MYSQL USERS TO RUNTIME"); e != nil {
+			pool.Close()
+			t.Fatal(e)
+		}
+		if _, e := pool.Exec("SAVE MYSQL USERS TO DISK"); e != nil {
+			pool.Close()
+			t.Fatal(e)
+		}
+		apply(a)
+		if e := pool.QueryRow("SELECT max_connections FROM runtime_mysql_users WHERE username=?", protocol.SharedUsername(nodeID)).Scan(&accountLimit); e != nil || accountLimit != 20 {
+			pool.Close()
+			t.Fatal("代理已有 20 条限额未保留", accountLimit, e)
+		}
+		pool.Close()
+	}
 	for _, query := range []string{"CREATE DATABASE opsdxcore", "CREATE TABLE opsdxcore.keep_value(id INT PRIMARY KEY)", "CREATE TABLE opsd_core.grant_check(id INT PRIMARY KEY,value INT NOT NULL)", "INSERT INTO opsd_core.grant_check VALUES(1,0),(2,0)"} {
 		if _, err = root.Exec(query); err != nil {
 			t.Fatal(err)
@@ -343,13 +468,34 @@ func nativeSharedSQL(t *testing.T, f *nativeDatabases, b *apiNode) {
 		t.Fatal(err)
 	}
 	stores := []*sharedsql.Store{}
-	for _, port := range f.proxyPorts {
-		store, e := sharedsql.Open(t.Context(), "127.0.0.1:"+fmt.Sprint(port), protocol.SharedUsername(nodeID), password, protocol.SharedDatabaseName, clusterID)
+	timeoutLogs := make(chan string, 8)
+	obs := sharedsql.NewObservations(func(format string, args ...any) {
+		select {
+		case timeoutLogs <- fmt.Sprintf(format, args...):
+		default:
+		}
+	})
+	for i, port := range f.proxyPorts {
+		limit := protocol.DefaultSharedSQLConnections
+		if i == 0 {
+			limit = 8
+		}
+		store, e := sharedsql.Open(t.Context(), "127.0.0.1:"+fmt.Sprint(port), protocol.SharedUsername(nodeID), password, protocol.SharedDatabaseName, clusterID, limit, obs)
 		if e != nil {
 			t.Fatal(e)
 		}
 		defer store.DB.Close()
+		if store.DB.Stats().MaxOpenConnections != limit {
+			t.Fatal("Go 最大连接数读回不符", store.DB.Stats().MaxOpenConnections)
+		}
 		stores = append(stores, store)
+	}
+	var sleep int
+	trace, finish := stores[0].ObserveRead(t.Context())
+	err = stores[0].DB.QueryRowContext(trace, "SELECT SLEEP(6)").Scan(&sleep)
+	finish(err)
+	if err == nil || len(timeoutLogs) != 1 || !strings.Contains(<-timeoutLogs, "phase=sql ") {
+		t.Fatal("真实代理连接的驱动读超时未归入 SQL 阶段", err)
 	}
 	old := time.Now().UTC().AddDate(0, 0, -9)
 	for sequence, kind := range []string{"metrics", "operation"} {
@@ -391,14 +537,15 @@ func nativeSharedSQL(t *testing.T, f *nativeDatabases, b *apiNode) {
 		}
 	}
 	var sum int
-	if err = root.QueryRow("SELECT SUM(value) FROM opsd_core.grant_check").Scan(&sum); err != nil || sum != 2 {
-		t.Fatal("不同代理并发写入失败", sum, err)
-	}
+	waitDatabase(t, "不同代理并发写入后在同一 Galera 成员读回", 10*time.Second, func() bool {
+		return root.QueryRow("SELECT SUM(value) FROM opsd_core.grant_check").Scan(&sum) == nil && sum == 2
+	})
 	for _, proxy := range f.proxies {
 		a := action
 		a.Kind, a.Connection, a.Shared = "shared_proxy", proxy, &protocol.SharedDatabaseAction{Mode: "revoke", Cluster: "test", Database: protocol.SharedDatabaseName, NodeID: nodeID}
 		apply(a)
 	}
 	action.Shared.Mode = "revoke"
+	action.Shared.MaxConnections = 0
 	apply(action)
 }

@@ -18,11 +18,12 @@ import (
 type Kind string
 
 const (
-	Executor Kind = "executor"
-	Node     Kind = "node"
-	Metrics  Kind = "metrics"
-	Pools    Kind = "pools"
-	history  Kind = "history"
+	Executor         Kind = "executor"
+	Node             Kind = "node"
+	Metrics          Kind = "metrics"
+	Pools            Kind = "pools"
+	history          Kind = "history"
+	sharedSQLHistory Kind = "shared_sql_history"
 )
 
 //go:embed migrations/*/*.sql
@@ -30,15 +31,19 @@ var migrations embed.FS
 
 // Open 打开指定子系统的数据库，迁移成功后才交给调用者使用。
 func Open(ctx context.Context, path string, kind Kind) (*sql.DB, error) {
-	if kind != Executor && kind != Node && kind != Metrics && kind != Pools && kind != history {
+	if kind != Executor && kind != Node && kind != Metrics && kind != Pools && kind != history && kind != sharedSQLHistory {
 		return nil, fmt.Errorf("未知数据库类型：%s", kind)
 	}
-	source, err := fs.Sub(migrations, "migrations/"+string(kind))
+	schema := kind
+	if kind == sharedSQLHistory {
+		schema = history
+	}
+	source, err := fs.Sub(migrations, "migrations/"+string(schema))
 	if err != nil {
 		return nil, err
 	}
-	if kind == history {
-		return open(ctx, path, source, "page_size(4096)", "auto_vacuum(INCREMENTAL)", "max_page_count(8192)", "wal_autocheckpoint(1018)", "journal_size_limit(4194304)")
+	if schema == history {
+		return open(ctx, path, source, "page_size(4096)", "auto_vacuum(INCREMENTAL)", fmt.Sprintf("max_page_count(%d)", historyMaxPages(kind)), "wal_autocheckpoint(1018)", "journal_size_limit(4194304)")
 	}
 	return open(ctx, path, source)
 }

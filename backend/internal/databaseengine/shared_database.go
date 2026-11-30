@@ -103,7 +103,7 @@ func observeSharedDatabase(ctx context.Context, a protocol.DatabaseAction) (Obse
 			if err != nil {
 				return out, clean(err)
 			}
-			out.Satisfied = userHash == p.PasswordHash && monitorHash == p.MonitorHash && grants == 4 && outside == 0 && exact == 1 && userLimit == sharedsql.MaxConnections && monitorLimit == sharedsql.MonitorConnections
+			out.Satisfied = userHash == p.PasswordHash && monitorHash == p.MonitorHash && grants == 4 && outside == 0 && exact == 1 && userLimit >= p.ConnectionLimit() && monitorLimit == sharedsql.MonitorConnections
 		}
 		out.Fingerprint = fingerprint([]any{userHash, monitorHash, out.Satisfied})
 	}
@@ -178,7 +178,8 @@ func applySharedDatabase(ctx context.Context, a protocol.DatabaseAction) error {
 			continue
 		}
 		var old string
-		err = conn.QueryRowContext(ctx, "SELECT authentication_string FROM mysql.user WHERE User=? AND Host='%'", entry.user).Scan(&old)
+		var oldLimit int
+		err = conn.QueryRowContext(ctx, "SELECT authentication_string,max_user_connections FROM mysql.user WHERE User=? AND Host='%'", entry.user).Scan(&old, &oldLimit)
 		if err != nil && err != sql.ErrNoRows {
 			return clean(err)
 		}
@@ -190,7 +191,7 @@ func applySharedDatabase(ctx context.Context, a protocol.DatabaseAction) error {
 		}
 		limit := sharedsql.MonitorConnections
 		if entry.user == protocol.SharedUsername(p.NodeID) {
-			limit = sharedsql.MaxConnections
+			limit = max(oldLimit, p.ConnectionLimit())
 		}
 		if _, err = conn.ExecContext(ctx, fmt.Sprintf("ALTER USER %s WITH MAX_USER_CONNECTIONS %d", account, limit)); err != nil {
 			return clean(err)

@@ -12,7 +12,7 @@ import tempfile
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument("action", choices=("inspect", "upload", "update", "grants"), nargs="?", default="inspect")
+    result.add_argument("action", choices=("inspect", "upload", "preflight", "update", "status", "grants"), nargs="?", default="inspect")
     result.add_argument("--host", required=True)
     result.add_argument("--identity", type=Path)
     result.add_argument("--port", type=int, default=22)
@@ -20,7 +20,9 @@ def parser():
     result.add_argument("--local-file", type=Path)
     result.add_argument("--remote-file")
     result.add_argument("--candidate")
+    result.add_argument("--rollback")
     result.add_argument("--require")
+    result.add_argument("--request")
     result.add_argument("--backup")
     result.add_argument("--small-packets", action="store_true")
     return result
@@ -50,6 +52,41 @@ def sftp_quote(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def remote_action(options, action, arguments, source, **kwargs):
+    command = ["python3", "-", "--action", action, "--config", check_remote_path(options.config), *arguments]
+    return subprocess.run(connection(options) + [options.host, shlex.join(command)], input=source, **kwargs)
+
+
+def release_update(options, arguments, source):
+    preflight = remote_action(options, "preflight", arguments, source, capture_output=True, timeout=65)
+    if preflight.returncode:
+        raise ValueError(preflight.stderr.decode("utf-8", errors="replace").strip() or "发布预检失败")
+    budget = json.loads(preflight.stdout)["budget"]
+    request = ["--request", options.request]
+    phase = (budget["transport"] + budget["staging"] + budget["acceptance"] + budget["interruption"])
+    result = output = None
+    try:
+        result = remote_action(options, "update", [*arguments, *request], source, capture_output=True, timeout=phase + budget["receipt"])
+    except subprocess.TimeoutExpired:
+        pass
+    if result is not None and not result.returncode:
+        try:
+            received = json.loads(result.stdout)
+            if received.get("request_id") == options.request and received.get("state") == "succeeded":
+                output = received
+        except (ValueError, AttributeError):
+            pass
+    if output is None:
+        status = remote_action(options, "status", request, source, capture_output=True, check=True, timeout=budget["receipt"])
+        output = json.loads(status.stdout)
+        if output.get("request_id") != options.request:
+            raise ValueError("原发布回执的请求 ID 不符")
+        if output["state"] == "unknown" and result and result.stderr:
+            print(result.stderr.decode("utf-8", errors="replace").strip(), file=sys.stderr)
+    print(json.dumps(output, ensure_ascii=False, indent=2), flush=True)
+    return 0 if output["state"] == "succeeded" else 1
+
+
 def main(argv=None):
     cli = parser()
     options = cli.parse_args(argv)
@@ -76,15 +113,23 @@ def main(argv=None):
                 path.write_bytes(batch.encode("utf-8"))
                 subprocess.run(connection(options, True) + ["-b", str(path), options.host], check=True)
         else:
-            remote = ["python3", "-", "--action", options.action, "--config", check_remote_path(options.config)]
-            if options.action in ("update", "grants"):
+            remote = []
+            if options.action in ("preflight", "update", "grants"):
                 remote += ["--candidate", check_remote_path(options.candidate), "--require", check_remote_path(options.require)]
+            if options.action in ("preflight", "update"):
+                remote += ["--rollback", check_remote_path(options.rollback)]
             if options.action == "grants":
                 remote += ["--backup", check_remote_path(options.backup)]
             source = Path(__file__).with_name("remote_instance.py").read_bytes().replace(b"\r\n", b"\n")
-            subprocess.run(connection(options) + [options.host, shlex.join(remote)], input=source, check=True)
+            if options.action in ("update", "status") and not options.request:
+                raise ValueError("update 和 status 需要原 --request")
+            if options.action == "update":
+                return release_update(options, remote, source)
+            if options.action == "status":
+                remote += ["--request", options.request]
+            remote_action(options, options.action, remote, source, check=True)
         return 0
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print("操作未完成：" + str(error), file=sys.stderr)
         return 1
 

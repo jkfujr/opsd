@@ -14,6 +14,7 @@ import (
 	"github.com/jkfujr/opsd/internal/buildinfo"
 	"github.com/jkfujr/opsd/internal/cluster"
 	"github.com/jkfujr/opsd/internal/localstate"
+	"github.com/jkfujr/opsd/internal/protocol"
 	"github.com/jkfujr/opsd/internal/storage"
 )
 
@@ -34,7 +35,16 @@ type NodeFile struct {
 	// 由节点启动时严格解析，格式或能力名非法即拒绝启动。
 	SourceCapabilities json.RawMessage `json:"source_capabilities,omitempty"`
 	StorageMountUUID   string          `json:"storage_mount_uuid,omitempty"`
+	SharedSQLMaxOpen   *int            `json:"shared_sql_max_open,omitempty"`
 }
+
+func (f NodeFile) SharedSQLConnectionLimit() int {
+	if f.SharedSQLMaxOpen == nil {
+		return protocol.DefaultSharedSQLConnections
+	}
+	return *f.SharedSQLMaxOpen
+}
+
 type NodeInstall struct {
 	Account                                               *cluster.AccountChange
 	Directory                                             string
@@ -289,6 +299,9 @@ func NodePaths(configPath string) (NodeFile, error) {
 	}
 	if e == nil && f.StorageMountUUID != "" && (!f.usesMetadataRoot() || !storageMountUUID.MatchString(f.StorageMountUUID)) {
 		e = fmt.Errorf("存储根 UUID 配置无效")
+	}
+	if limit := f.SharedSQLConnectionLimit(); e == nil && (limit < 1 || limit > protocol.MaxSharedSQLConnections) {
+		e = fmt.Errorf("shared_sql_max_open 须为 1 至 %d 的整数", protocol.MaxSharedSQLConnections)
 	}
 	return f, e
 }

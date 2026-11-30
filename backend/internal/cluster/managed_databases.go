@@ -579,6 +579,15 @@ func (n *Node) databaseDispatch(ctx context.Context, origin, method string, body
 		if request.InstanceRevision == 0 {
 			return nil, fault("invalid_request", "数据库步骤缺少连接版本")
 		}
+		if request.Action.Kind == "proxy_route" {
+			instance, err := n.databaseInstance(ctx, request.InstanceID)
+			if err != nil {
+				return nil, err
+			}
+			if instance.Revision != request.InstanceRevision {
+				return nil, fault("precondition_failed", "代理连接配置已变化，请重新预览")
+			}
+		}
 		c, e := n.databaseConnection(ctx, request.InstanceID, request.InstanceRevision)
 		if e != nil {
 			return nil, e

@@ -407,7 +407,9 @@ func (n *Node) sharedSaveDatabase(ctx context.Context, c ManagedDatabaseCluster)
 }
 func (n *Node) checkSharedRecovery(ctx context.Context, s *sharedsql.Store) error {
 	var high uint64
-	err := s.DB.QueryRowContext(ctx, "SELECT sequence FROM shared_watermarks WHERE owner=?", n.ID).Scan(&high)
+	readCtx, finish := s.ObserveRead(ctx)
+	err := s.DB.QueryRowContext(readCtx, "SELECT sequence FROM shared_watermarks WHERE owner=?", n.ID).Scan(&high)
+	finish(err)
 	if err == sql.ErrNoRows {
 		return nil
 	}

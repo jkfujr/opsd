@@ -18,9 +18,12 @@ import (
 
 func dataCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：opsd data init | status | recover")
+		return fmt.Errorf("用法：opsd data init | status | recover | sql-observations")
 	}
 	action := args[0]
+	if action == "sql-observations" {
+		return dataSQLObservations(args[1:])
+	}
 	if action != "init" && action != "status" && action != "recover" {
 		return fmt.Errorf("数据命令无效")
 	}

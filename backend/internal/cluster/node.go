@@ -30,6 +30,7 @@ type Options struct {
 	Username, Password, Entrance string
 	Executor                     Executor
 	ExecutorDir                  string
+	SharedSQLMaxOpen             int
 	Now                          func() time.Time
 }
 type Node struct {
@@ -89,6 +90,9 @@ type Node struct {
 	sharedWorkMu         sync.Mutex
 	shared               *sharedsql.Store
 	sharedLocal          *SharedLocal
+	sharedSQLMetrics     *sharedsql.Observations
+	sharedSQLMaxOpen     int
+	sharedSQLHistoryPath string
 	sharedIssue          string
 	sharedRecovered      bool
 	sharedStartupPending map[string]bool
@@ -164,6 +168,9 @@ func Open(ctx context.Context, path string, o Options) (*Node, error) {
 	if e := ValidateConfig(c); e != nil {
 		return nil, e
 	}
+	if o.SharedSQLMaxOpen < 0 || o.SharedSQLMaxOpen > protocol.MaxSharedSQLConnections {
+		return nil, fmt.Errorf("共享 SQL 池连接上限无效")
+	}
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return nil, e
 	}
@@ -172,6 +179,13 @@ func Open(ctx context.Context, path string, o Options) (*Node, error) {
 		return nil, e
 	}
 	n := &Node{DB: db, Executor: o.Executor, executorDir: o.ExecutorDir, Now: o.Now, connections: map[string]*peer{}, dialing: map[string]chan struct{}{}, wake: make(chan struct{}, 1), taskWake: make(chan struct{}, 1), changed: make(chan struct{}, 1), subscribers: map[chan Change]struct{}{}}
+	n.sharedSQLMetrics = sharedsql.NewObservations(func(format string, args ...any) {
+		if n.Log != nil {
+			n.Log(format, args...)
+		}
+	})
+	n.sharedSQLMaxOpen = protocol.SharedSQLConnectionLimit(o.SharedSQLMaxOpen)
+	n.sharedSQLHistoryPath = storage.SharedSQLHistoryPath(filepath.Dir(path))
 	n.setPoolDatabaseDir(path)
 	var private, public, signing []byte
 	var ageKey string
@@ -334,7 +348,7 @@ func (n *Node) Start() {
 		return
 	}
 	n.started = true
-	n.wg.Add(13)
+	n.wg.Add(14)
 	n.telemetry.Start(n.ctx)
 	n.mu.Unlock()
 	go func() { defer n.wg.Done(); n.discovery() }()
@@ -349,6 +363,7 @@ func (n *Node) Start() {
 	go func() { defer n.wg.Done(); n.networkLoop() }()
 	go func() { defer n.wg.Done(); n.proxyRoutingLoop() }()
 	go func() { defer n.wg.Done(); n.sharedLoop() }()
+	go func() { defer n.wg.Done(); n.sharedSQLHistoryLoop() }()
 	go func() { defer n.wg.Done(); n.poolLoop() }()
 }
 func (n *Node) Close() error {

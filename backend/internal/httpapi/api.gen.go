@@ -4692,6 +4692,21 @@ type ProxyBackend struct {
 	Port       int    `json:"port"`
 }
 
+// ProxyBackendCapacity defines model for ProxyBackendCapacity.
+type ProxyBackendCapacity struct {
+	Current        *int64  `json:"current,omitempty"`
+	ElapsedMs      int64   `json:"elapsed_ms"`
+	Error          *string `json:"error,omitempty"`
+	Excess         *int64  `json:"excess,omitempty"`
+	Host           string  `json:"host"`
+	InstanceId     string  `json:"instance_id"`
+	MaxConnections *int64  `json:"max_connections,omitempty"`
+	Name           string  `json:"name"`
+	NodeId         string  `json:"node_id"`
+	Planned        *int64  `json:"planned,omitempty"`
+	Port           int     `json:"port"`
+}
+
 // ProxyEndpoint defines model for ProxyEndpoint.
 type ProxyEndpoint struct {
 	Host string `json:"host"`
@@ -4704,6 +4719,13 @@ type ProxyHostgroups struct {
 	Offline      int `json:"offline"`
 	Reader       int `json:"reader"`
 	Writer       int `json:"writer"`
+}
+
+// ProxyPoolLimit defines model for ProxyPoolLimit.
+type ProxyPoolLimit struct {
+	InstanceId     string `json:"instance_id"`
+	MaxConnections int    `json:"max_connections"`
+	NodeId         string `json:"node_id"`
 }
 
 // ProxyRankEntry defines model for ProxyRankEntry.
@@ -4762,6 +4784,13 @@ type ProxyRouteServer struct {
 	Weight         int    `json:"weight"`
 }
 
+// ProxyRoutingCapacity defines model for ProxyRoutingCapacity.
+type ProxyRoutingCapacity struct {
+	Allowed  bool                   `json:"allowed"`
+	Backends []ProxyBackendCapacity `json:"backends"`
+	Error    *string                `json:"error,omitempty"`
+}
+
 // ProxyRoutingPolicy defines model for ProxyRoutingPolicy.
 type ProxyRoutingPolicy struct {
 	Accounts   []ProxyAccountBinding `json:"accounts"`
@@ -4774,17 +4803,19 @@ type ProxyRoutingPolicy struct {
 
 // ProxyRoutingPreview defines model for ProxyRoutingPreview.
 type ProxyRoutingPreview struct {
-	ExpectedRevision int64               `json:"expected_revision"`
-	Policy           ProxyRoutingPolicy  `json:"policy"`
-	Targets          []ProxyRoutePreview `json:"targets"`
+	Capacity         *ProxyRoutingCapacity `json:"capacity,omitempty"`
+	ExpectedRevision int64                 `json:"expected_revision"`
+	Policy           ProxyRoutingPolicy    `json:"policy"`
+	Targets          []ProxyRoutePreview   `json:"targets"`
 }
 
 // ProxyRoutingPreviewInput defines model for ProxyRoutingPreviewInput.
 type ProxyRoutingPreviewInput struct {
-	Automatic        bool            `json:"automatic"`
-	Backends         *[]ProxyBackend `json:"backends,omitempty"`
-	Enabled          bool            `json:"enabled"`
-	ExpectedRevision int64           `json:"expected_revision"`
+	Automatic        bool              `json:"automatic"`
+	Backends         *[]ProxyBackend   `json:"backends,omitempty"`
+	Enabled          bool              `json:"enabled"`
+	ExpectedRevision int64             `json:"expected_revision"`
+	PoolLimits       *[]ProxyPoolLimit `json:"pool_limits,omitempty"`
 }
 
 // ProxyRoutingState defines model for ProxyRoutingState.

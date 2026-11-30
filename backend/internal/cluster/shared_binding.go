@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strconv"
@@ -62,6 +63,7 @@ type SharedStatus struct {
 	State         string          `json:"state"`
 	ProxyID       string          `json:"proxy_id,omitempty"`
 	ProxyReady    bool            `json:"proxy_ready"`
+	SQLMaxOpen    int             `json:"sql_max_open,omitempty"`
 	SQLAddress    string          `json:"sql_address,omitempty"`
 	PolicyVersion string          `json:"policy_version,omitempty"`
 	Error         *protocol.Error `json:"error,omitempty"`
@@ -141,7 +143,7 @@ func (n *Node) sharedStore(ctx context.Context) (*sharedsql.Store, error) {
 	if state == nil || state.Access.Username == "" || state.SQLAddress == "" {
 		return nil, sharedsql.ErrUnavailable
 	}
-	opened, err := sharedsql.Open(ctx, state.SQLAddress, state.Access.Username, state.Access.Password, state.Binding.Database, n.cluster)
+	opened, err := sharedsql.Open(ctx, state.SQLAddress, state.Access.Username, state.Access.Password, state.Binding.Database, n.cluster, n.sharedSQLMaxOpen, n.sharedSQLMetrics)
 	if err != nil {
 		return nil, err
 	}
@@ -154,12 +156,27 @@ func (n *Node) sharedStore(ctx context.Context) (*sharedsql.Store, error) {
 	n.shared = opened
 	return opened, nil
 }
+
+func (n *Node) WriteSharedSQLMetrics(w io.Writer, labels string, openMetrics bool) {
+	n.sharedMu.Lock()
+	configured := n.sharedLocal != nil && n.sharedLocal.SQLAddress != ""
+	store := n.shared
+	n.sharedMu.Unlock()
+	if !configured || n.sharedSQLMetrics == nil {
+		return
+	}
+	var stats sql.DBStats
+	if store != nil {
+		stats = store.DB.Stats()
+	}
+	n.sharedSQLMetrics.WriteMetrics(w, labels, stats, openMetrics)
+}
 func (n *Node) SharedStatus(ctx context.Context) SharedStatus {
 	s := n.sharedState()
 	if s == nil {
-		return SharedStatus{Phase: "unbound", State: "unbound"}
+		return SharedStatus{Phase: "unbound", State: "unbound", SQLMaxOpen: n.sharedSQLMaxOpen}
 	}
-	out := SharedStatus{Binding: &s.Binding, Phase: s.Phase, State: "pending", ProxyID: s.ProxyID, SQLAddress: s.SQLAddress}
+	out := SharedStatus{Binding: &s.Binding, Phase: s.Phase, State: "pending", ProxyID: s.ProxyID, SQLMaxOpen: n.sharedSQLMaxOpen, SQLAddress: s.SQLAddress}
 	_ = n.DB.QueryRowContext(ctx, "SELECT count(*) FROM records WHERE uploaded=0").Scan(&out.Pending)
 	out.ProxyReady = s.ProxyReady
 	if s.Cluster.ProxyRouting != nil {
@@ -237,8 +254,16 @@ func (n *Node) reconcileShared(ctx context.Context) error {
 			if m.ID == n.ID || !n.Active(ctx, m.ID) {
 				continue
 			}
+			var request any
+			if n.sharedSQLMaxOpen != protocol.DefaultSharedSQLConnections {
+				var status SharedStatus
+				if err = n.Call(ctx, m.ID, "shared.status", nil, &status); err != nil || status.SQLMaxOpen == 0 {
+					continue
+				}
+				request = sharedBootstrapRequest{MaxConnections: n.sharedSQLMaxOpen}
+			}
 			var secret Secret
-			if err = n.Call(ctx, m.ID, "shared.bootstrap", nil, &secret); err == nil {
+			if err = n.Call(ctx, m.ID, "shared.bootstrap", request, &secret); err == nil {
 				plain, e := unseal(secret, n.age)
 				if e != nil {
 					return e
@@ -334,6 +359,13 @@ func stepID(node, key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return node + "_" + hex.EncodeToString(sum[:])
 }
+
+func sharedAccountStep(key string, limit int) string {
+	if protocol.SharedSQLConnectionLimit(limit) == protocol.DefaultSharedSQLConnections {
+		return key
+	}
+	return key + "/max-open/" + strconv.Itoa(limit)
+}
 func (n *Node) ensureDatabaseStep(ctx context.Context, ref DatabaseRef, id string, action protocol.DatabaseAction) (bool, error) {
 	var result protocol.OperationQueryResult
 	request := DatabaseRPC{ResourceID: n.sharedState().Binding.ClusterID, InstanceID: ref.InstanceID, InstanceRevision: ref.InstanceRevision, OperationID: id, Action: action}
@@ -419,7 +451,7 @@ func (n *Node) ensureSharedProxy(ctx context.Context, s *SharedLocal) (bool, err
 	if s.ProxyID == "" {
 		if s.Deployment == nil {
 			id := "opsd_sql_" + n.ID
-			d := protocol.DatabaseDeployment{ID: id, Kind: "proxysql", Image: databaseengine.ProxyImage, Directory: n.databaseDeploymentDirectory(id), Address: "127.0.0.1", SQLPort: 6033, AdminPort: 6032, InstallDocker: true, Connection: protocol.DatabaseConnection{Kind: "proxysql", Address: "127.0.0.1:6032", Username: "opsdadmin", Password: identity.Random(), ProtectedUsers: []string{"opsdadmin"}}, MonitorUser: s.Monitor.Username, MonitorPassword: s.Monitor.Password, BackendMaxConnections: 2}
+			d := protocol.DatabaseDeployment{ID: id, Kind: "proxysql", Image: databaseengine.ProxyImage, Directory: n.databaseDeploymentDirectory(id), Address: "127.0.0.1", SQLPort: 6033, AdminPort: 6032, InstallDocker: true, Connection: protocol.DatabaseConnection{Kind: "proxysql", Address: "127.0.0.1:6032", Username: "opsdadmin", Password: identity.Random(), ProtectedUsers: []string{"opsdadmin"}}, MonitorUser: s.Monitor.Username, MonitorPassword: s.Monitor.Password, BackendMaxConnections: n.sharedSQLMaxOpen}
 			for _, ref := range s.Cluster.Members {
 				endpoint, err := sharedBackendEndpoint(s.Cluster, ref)
 				if err != nil {
@@ -460,13 +492,14 @@ func (n *Node) ensureSharedProxy(ctx context.Context, s *SharedLocal) (bool, err
 	if s.Cluster.ProxyRouting != nil {
 		hostgroup = s.Cluster.ProxyRouting.Hostgroups.Writer
 	}
-	a := protocol.DatabaseAction{Kind: "shared_proxy", Connection: s.Admin, ClusterID: s.Binding.GaleraID, Hostgroup: hostgroup, Shared: &protocol.SharedDatabaseAction{Mode: "provision", Cluster: n.cluster, Database: s.Binding.Database, NodeID: n.ID, PasswordHash: databaseengine.NativePassword(s.Access.Password), MonitorHash: databaseengine.NativePassword(s.Monitor.Password)}}
+	a := protocol.DatabaseAction{Kind: "shared_proxy", Connection: s.Admin, ClusterID: s.Binding.GaleraID, Hostgroup: hostgroup, Shared: &protocol.SharedDatabaseAction{Mode: "provision", Cluster: n.cluster, Database: s.Binding.Database, NodeID: n.ID, PasswordHash: databaseengine.NativePassword(s.Access.Password), MonitorHash: databaseengine.NativePassword(s.Monitor.Password), MaxConnections: n.sharedSQLMaxOpen}}
 	instance, err := n.databaseInstance(ctx, s.ProxyID)
 	if err != nil {
 		return false, err
 	}
 	ref := DatabaseRef{NodeID: n.ID, InstanceID: s.ProxyID, InstanceRevision: instance.Revision}
-	return n.ensureDatabaseStep(ctx, ref, stepID(n.ID, "shared-proxy-account/"+s.Binding.ClusterID+"/"+n.ID+"/"+strconv.Itoa(hostgroup)), a)
+	key := sharedAccountStep("shared-proxy-account/"+s.Binding.ClusterID+"/"+n.ID+"/"+strconv.Itoa(hostgroup), n.sharedSQLMaxOpen)
+	return n.ensureDatabaseStep(ctx, ref, stepID(n.ID, key), a)
 }
 
 func (n *Node) acceptSharedBinding(ctx context.Context, b SharedBinding) error {

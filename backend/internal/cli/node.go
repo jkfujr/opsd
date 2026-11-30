@@ -103,7 +103,7 @@ func serveNode(args []string) error {
 		return e
 	}
 	defer unlock()
-	n, e := cluster.Open(ctx, filepath.Join(f.DataDir, "node.db"), cluster.Options{Executor: executor.NewClient(f.Socket), ExecutorDir: f.ExecutorDir})
+	n, e := cluster.Open(ctx, filepath.Join(f.DataDir, "node.db"), cluster.Options{Executor: executor.NewClient(f.Socket), ExecutorDir: f.ExecutorDir, SharedSQLMaxOpen: f.SharedSQLConnectionLimit()})
 	if e != nil {
 		return e
 	}
@@ -117,6 +117,7 @@ func serveNode(args []string) error {
 	n.Log = func(format string, args ...any) {
 		slog.Info(fmt.Sprintf(format, args...), "component", "cluster")
 	}
+	slog.Info("已加载共享 SQL 池配置", "max_open", f.SharedSQLConnectionLimit())
 	var trustedProxy netip.Addr
 	if value := os.Getenv("OPSD_TRUSTED_PROXY_IP"); value != "" {
 		trustedProxy, e = netip.ParseAddr(value)
