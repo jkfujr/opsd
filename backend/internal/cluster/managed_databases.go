@@ -15,6 +15,7 @@ import (
 	"github.com/jkfujr/opsd/internal/identity"
 	"github.com/jkfujr/opsd/internal/protocol"
 	"github.com/jkfujr/opsd/internal/requeststate"
+	"github.com/jkfujr/opsd/internal/sharedsql"
 )
 
 type DatabaseInstance struct {
@@ -99,6 +100,7 @@ func (n *Node) DatabaseClusters(ctx context.Context) ([]ManagedDatabaseCluster, 
 	return out, rows.Err()
 }
 func (n *Node) DatabaseCluster(ctx context.Context, id string) (ManagedDatabaseCluster, error) {
+	portable := requestClaimFrom(ctx).Key != ""
 	if n.sharedActive() {
 		s, err := n.sharedStore(ctx)
 		if err == nil {
@@ -116,7 +118,13 @@ func (n *Node) DatabaseCluster(ctx context.Context, id string) (ManagedDatabaseC
 			if e == sql.ErrNoRows {
 				return ManagedDatabaseCluster{}, e
 			}
+			err = e
 		}
+		if portable {
+			return ManagedDatabaseCluster{}, sharedFault(err)
+		}
+	} else if portable {
+		return ManagedDatabaseCluster{}, sharedFault(sharedsql.ErrUnavailable)
 	}
 	var b string
 	var c ManagedDatabaseCluster

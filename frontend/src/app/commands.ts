@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import { ApiError, errorText, isUnknown, needsReread, newKey, sentKeys } from '../api/http';
-import { isOperation, rememberRequest, track } from './ops';
+import { ApiError, errorText, isUnknown, needsReread, newKey, protectedKeys, sentKeys, type RepeatConfirmation } from '../api/http';
+import { isOperation, showOperation, rememberRequest, track } from './ops';
 import { toast } from './toast';
 
 export interface CommandOptions<V, R> {
@@ -8,8 +8,9 @@ export interface CommandOptions<V, R> {
   label: string | ((value: V) => string);
   /** 写入所属节点（原请求回执按此节点查询）。 */
   node: string | ((value: V) => string);
+  recoveryTarget?: string;
   blocked?: string;
-  run: (value: V, key: string) => Promise<R>;
+  run: (value: V, key: string, repeat?: RepeatConfirmation) => Promise<R>;
   onSuccess?: (result: R, value: V) => void;
   /** 版本冲突时重新读取资源。 */
   onConflict?: () => void;
@@ -30,7 +31,7 @@ export function useCommand<V = void, R = unknown>(options: CommandOptions<V, R>)
   const [error, setError] = useState<unknown>(null);
   const inflight = useRef(false);
 
-  const run = useCallback(async (value: V): Promise<R | undefined> => {
+  const run = useCallback(async (value: V, repeat?: RepeatConfirmation): Promise<R | undefined> => {
     if (inflight.current) return undefined;
     const o = saved.current;
     if (o.blocked) return undefined;
@@ -41,7 +42,7 @@ export function useCommand<V = void, R = unknown>(options: CommandOptions<V, R>)
     setBusy(true);
     setError(null);
     try {
-      const result = await o.run(value, key);
+      const result = await o.run(value, key, repeat);
       if (isOperation(result)) track(result, label);
       const message = typeof o.success === 'function' ? o.success(result, value) : o.success;
       if (message !== false) toast(message ?? (isOperation(result) ? `${label}已受理` : `${label}已完成`), isOperation(result) ? 'info' : 'ok');
@@ -54,9 +55,12 @@ export function useCommand<V = void, R = unknown>(options: CommandOptions<V, R>)
         toast(`${label}结果未知`, 'warn', { detail: '请先重新读取确认当前状态，再决定是否重试', action: o.onConflict ? { label: '重新读取', run: o.onConflict } : undefined });
         o.onConflict?.();
       } else if (isUnknown(reason)) {
-        rememberRequest(key, node, label);
+        const protectedRequest = protectedKeys.has(key);
+        rememberRequest(key, protectedRequest ? o.recoveryTarget ?? node : node, label, protectedRequest);
         const message = reason instanceof ApiError && reason.operationId ? errorText(reason) : `${label}结果未知`;
         toast(message, 'warn', { detail: '已保留原请求，可在操作坞核对，不会自动重发', sticky: false });
+      } else if (reason instanceof ApiError && reason.code === 'duplicate_intent') {
+        toast('相同操作已有记录', 'warn', { action: reason.operationId ? { label: '查看原操作', run: () => void showOperation(reason.operationId!) } : undefined });
       } else if (needsReread(reason)) {
         toast(`${label}：${errorText(reason)}`, 'warn', o.onConflict ? { action: { label: '重新读取', run: o.onConflict } } : {});
         o.onConflict?.();
@@ -68,6 +72,7 @@ export function useCommand<V = void, R = unknown>(options: CommandOptions<V, R>)
       return undefined;
     } finally {
       sentKeys.delete(key);
+      protectedKeys.delete(key);
       inflight.current = false;
       setBusy(false);
     }

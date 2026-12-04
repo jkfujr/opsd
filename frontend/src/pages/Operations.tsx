@@ -12,7 +12,7 @@ import { toast } from '../app/toast';
 import { errorText } from '../api/http';
 import { ago, duration, fullTime } from '../lib/format';
 import { isTerminal, operationStateLabel, operationTitle, operationTone, stepStateTone } from '../lib/status';
-import { Badge, Button, Card, CardHead, CopyText, Dot, Empty, ErrorNotice, IconButton, Notice, PageHead, Segmented, Select, Sheet, Skeleton, Spinner, Tag } from '../ui/kit';
+import { Badge, Button, Card, CardHead, CopyText, Dot, Empty, ErrorNotice, IconButton, Input, Notice, PageHead, Segmented, Select, Sheet, Skeleton, Spinner, Tag } from '../ui/kit';
 import { OperationLogs } from '../ui/OperationLogs';
 
 const modules = [
@@ -24,24 +24,41 @@ export function Operations() {
   const nodes = useNodes();
   const [module, setModule] = useState<(typeof modules)[number]['value']>('');
   const [node, setNode] = useState('');
+  const [searchBy, setSearchBy] = useState('id');
+  const [draft, setDraft] = useState('');
+  const [lookup, setLookup] = useState({ field: 'id', value: '' });
   const [open, setOpen] = useState<string | null>(null);
-  const q = useOperationsHistory({ module: module || undefined, node_id: node || undefined });
+  const q = useOperationsHistory({
+    module: module || undefined, node_id: node || undefined,
+    idempotency_key: lookup.field === 'key' ? lookup.value || undefined : undefined,
+    resource_id: lookup.field === 'target' ? lookup.value || undefined : undefined,
+  }, lookup.field === 'id' ? lookup.value || undefined : undefined);
+  const items = [...new Map(q.data?.pages.flatMap((page) => page.items.map((op) => [op.id, op]))).values()];
+  const unavailable = new Set(q.data?.pages.flatMap((page) => page.unavailable ?? []));
   const names = new Map((nodes.data?.items ?? []).map((n) => [n.id, n.name]));
   return (
     <div className="page">
-      <PageHead title="操作记录" sub="所有持久受理的操作，按受理时间倒序；结果未知时只查询原记录，不会重放。" />
+      <PageHead title="操作记录" />
       <div className="toolbar">
         <Segmented value={module} onChange={setModule} options={modules.map((m) => ({ value: m.value, label: m.label }))} />
         <span className="spacer" />
         <Select value={node} onChange={(e) => setNode(e.target.value)} style={{ width: 200 }}><option value="">全部节点</option>{(nodes.data?.items ?? []).map((n) => <option key={n.id} value={n.id}>{n.name}{n.revoked_at ? '（已撤销）' : ''}</option>)}</Select>
         <IconButton label="刷新" onClick={() => void q.refetch()}>{q.isFetching ? <Spinner /> : <RefreshCw />}</IconButton>
       </div>
-      {!!q.data?.unavailable?.length && <Notice tone="warn">{q.data.unavailable.length} 个节点的记录暂时无法读取</Notice>}
+      <form className="row wrap" onSubmit={(e) => { e.preventDefault(); setLookup({ field: searchBy, value: draft.trim() }); }}>
+        <Select aria-label="查询字段" value={searchBy} onChange={(e) => setSearchBy(e.target.value)} style={{ width: 150 }}>
+          <option value="id">操作 ID</option><option value="key">原请求键</option><option value="target">目标 ID</option>
+        </Select>
+        <Input aria-label="查询值" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={192} />
+        <Button type="submit" size="sm">查询</Button>
+        {lookup.value && <Button size="sm" variant="ghost" onClick={() => { setDraft(''); setLookup({ field: searchBy, value: '' }); }}>清除</Button>}
+      </form>
+      {!!unavailable.size && <Notice tone="warn">{unavailable.size} 个节点的记录暂时无法读取</Notice>}
       {q.isError && <ErrorNotice error={q.error} retry={() => void q.refetch()} />}
       <Card>
-        {q.isPending ? <div className="stack" style={{ padding: 20 }}>{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} height={40} />)}</div> : !q.data?.items.length ? <Empty icon={<ListChecks />} title="没有操作记录" /> : (
+        {q.isPending ? <div className="stack" style={{ padding: 20 }}>{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} height={40} />)}</div> : !items.length ? <Empty icon={<ListChecks />} title="没有操作记录" /> : (
           <motion.div className="list" initial="hidden" animate="show" variants={{ hidden: {}, show: { transition: { staggerChildren: 0.02 } } }}>
-            {q.data.items.map((o) => (
+            {items.map((o) => (
               <motion.button key={o.id} type="button" className="list-item clickable" style={{ width: '100%', textAlign: 'left' }} onClick={() => setOpen(o.id)} variants={{ hidden: { opacity: 0, y: 4 }, show: { opacity: 1, y: 0 } }}>
                 <Dot tone={operationTone(o.state)} live={!isTerminal(o)} />
                 <div className="li-main">
@@ -55,6 +72,7 @@ export function Operations() {
           </motion.div>
         )}
       </Card>
+      {q.hasNextPage && <Button size="sm" busy={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>加载更多</Button>}
       <OperationSheet id={open} onClose={() => setOpen(null)} names={names} />
     </div>
   );

@@ -210,7 +210,12 @@ func (s *Server) ChangeDatabase(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	change.Cluster = id
-	op, e := s.node.SubmitDatabaseChange(r.Context(), change, actor(r), r.Header.Get("Idempotency-Key"), requestFingerprint(r))
+	subject, digest := cluster.Stage2WriteIdentity(r.Context(), actor(r), requestFingerprint(r))
+	op, e := s.node.SubmitDatabaseChange(r.Context(), change, subject, r.Header.Get("Idempotency-Key"), digest)
+	if e != nil && s.recovery != nil && stage2DatabaseChange(apiRequestOf(r.Context()).body) {
+		s.stage2Error(w, r, e)
+		return
+	}
 	if e == nil {
 		w.Header().Set("Location", httpapi.APIBasePath+"/operations/"+op.ID)
 	}

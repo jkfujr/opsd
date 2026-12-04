@@ -1,5 +1,5 @@
 // 精简的 HTTP 层：直接对应后端契约（Problem、CSRF、Idempotency-Key、ETag、Retry-After）。
-import type { Problem } from './types';
+import type { Problem, Schemas } from './types';
 
 export const API = '/api/v2';
 
@@ -35,7 +35,7 @@ export function isUnknown(error: unknown): boolean {
 
 /** 版本冲突或缺少条件：需要重新读取后再提交。 */
 export function needsReread(error: unknown) {
-  return error instanceof ApiError && !isUnknown(error) && [409, 412, 428].includes(error.status) && error.code !== 'secret_unavailable';
+  return error instanceof ApiError && !isUnknown(error) && [409, 412, 428].includes(error.status) && !['secret_unavailable', 'duplicate_intent'].includes(error.code);
 }
 
 export function errorText(error: unknown): string {
@@ -47,6 +47,7 @@ export function errorText(error: unknown): string {
 
 /** 已随请求发出的请求键；用于判断“结果未知”时能否按原键核对。 */
 export const sentKeys = new Set<string>();
+export const protectedKeys = new Set<string>();
 
 let csrfToken = '';
 export const setCsrf = (token: string) => { csrfToken = token; };
@@ -150,6 +151,26 @@ function fallback(status: number) {
 }
 
 export const get = async <T>(path: string, options?: CallOptions) => (await call<T>('GET', path, options)).data;
+
+export type RepeatConfirmation = { repeat_operation_id: string; reason: string; password: string };
+
+export async function callProtected<T>(
+  method: 'PATCH' | 'POST', path: string, operation: Schemas['PendingRegistration']['operation'],
+  target: string, options: CallOptions & { key: string }, repeat?: RepeatConfirmation,
+) {
+  const registration = await call<Schemas['RequestRegistration']>('POST', '/request-registrations', {
+    key: options.key, body: { operation, target, if_match: options.ifMatch, body: options.body, ...repeat },
+  }).finally(() => sentKeys.delete(options.key));
+  if (registration.data.enabled) protectedKeys.add(options.key);
+  if (repeat && !registration.data.enabled) throw new ApiError(503, '此入口未启用重复确认', { outcome: 'not_accepted' });
+  const result = await call<T>(method, path, options);
+  if (registration.data.enabled) void acknowledgeRequest(options.key);
+  return result.data;
+}
+
+export async function acknowledgeRequest(key: string) {
+  try { await call('DELETE', `/request-registrations/${enc(key)}`); } catch { /* 原请求仍可核对 */ }
+}
 
 /** 读取带版本的资源：配置类写入需要原 ETag。 */
 export interface Versioned<T> { value: T; etag?: string }

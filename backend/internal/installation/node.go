@@ -33,9 +33,10 @@ type NodeFile struct {
 	OperationPolicy json.RawMessage `json:"operation_policy,omitempty"`
 	// SourceCapabilities 是"来源节点 ID → 能力集合"的授权表原始 JSON；
 	// 由节点启动时严格解析，格式或能力名非法即拒绝启动。
-	SourceCapabilities json.RawMessage `json:"source_capabilities,omitempty"`
-	StorageMountUUID   string          `json:"storage_mount_uuid,omitempty"`
-	SharedSQLMaxOpen   *int            `json:"shared_sql_max_open,omitempty"`
+	SourceCapabilities    json.RawMessage `json:"source_capabilities,omitempty"`
+	StorageMountUUID      string          `json:"storage_mount_uuid,omitempty"`
+	SharedSQLMaxOpen      *int            `json:"shared_sql_max_open,omitempty"`
+	Stage2RequestRecovery bool            `json:"stage2_request_recovery,omitempty"`
 }
 
 func (f NodeFile) SharedSQLConnectionLimit() int {

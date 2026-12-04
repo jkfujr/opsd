@@ -125,7 +125,7 @@ func serveNode(args []string) error {
 			return fmt.Errorf("OPSD_TRUSTED_PROXY_IP 须为反向代理的明确 IP 地址")
 		}
 	}
-	s, e := control.New(ctx, n.DB, control.Options{EnforceListenerState: true, TrustedProxyIP: trustedProxy, Node: n, Assets: webassets.Assets(), NodeVersion: buildinfo.Version, FrontendVersion: webassets.Version(), ThemeDir: filepath.Join(f.DataDir, "themes")})
+	s, e := control.New(ctx, n.DB, control.Options{EnforceListenerState: true, Stage2RequestRecovery: f.Stage2RequestRecovery, Stage2CredentialDirectory: os.Getenv("CREDENTIALS_DIRECTORY"), TrustedProxyIP: trustedProxy, Node: n, Assets: webassets.Assets(), NodeVersion: buildinfo.Version, FrontendVersion: webassets.Version(), ThemeDir: filepath.Join(f.DataDir, "themes")})
 	if e != nil {
 		return e
 	}

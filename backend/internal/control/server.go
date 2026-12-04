@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -25,14 +27,16 @@ import (
 func (s *Server) cookieName() string { return "opsd_session_" + s.node.ID }
 
 type Options struct {
-	EnforceListenerState bool
-	TrustedProxyIP       netip.Addr
-	Assets               fs.FS
-	Node                 *cluster.Node
-	NodeVersion          string
-	FrontendVersion      string
-	ThemeDir             string
-	Now                  func() time.Time
+	EnforceListenerState      bool
+	Stage2RequestRecovery     bool
+	Stage2CredentialDirectory string
+	TrustedProxyIP            netip.Addr
+	Assets                    fs.FS
+	Node                      *cluster.Node
+	NodeVersion               string
+	FrontendVersion           string
+	ThemeDir                  string
+	Now                       func() time.Time
 }
 type subscriber struct {
 	session string
@@ -51,6 +55,7 @@ type Server struct {
 	passwordSlots   chan struct{}
 	terminalTickets map[string]terminalTicket
 	themes          *consoletheme.Manager
+	recovery        *cluster.RequestRecovery
 }
 type sessionContext struct {
 	session  httpapi.Session
@@ -68,6 +73,29 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		options.Now = time.Now
 	}
 	s := &Server{db: db, node: options.Node, options: options, now: options.Now, subscribers: map[*subscriber]struct{}{}, failures: map[string][]time.Time{}, inFlight: map[string]int{}, passwordSlots: make(chan struct{}, 1)}
+	if options.Stage2RequestRecovery {
+		dir := options.Stage2CredentialDirectory
+		if dir == "" {
+			return nil, errors.New("请求恢复缺少 CREDENTIALS_DIRECTORY")
+		}
+		var keys [][]byte
+		for _, name := range []string{"opsd-stage2-encryption", "opsd-stage2-digest"} {
+			raw, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				return nil, err
+			}
+			key, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+			if err != nil {
+				return nil, errors.New("请求恢复密钥须使用 64 位十六进制")
+			}
+			keys = append(keys, key)
+		}
+		var err error
+		s.recovery, err = s.node.NewRequestRecovery(keys[0], keys[1])
+		if err != nil {
+			return nil, err
+		}
+	}
 	if options.ThemeDir != "" {
 		version := options.NodeVersion
 		if version == "" || version == "dev" {

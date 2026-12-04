@@ -1,9 +1,9 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { enc, get, getVersioned, readAll } from '../api/http';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { ApiError, enc, get, getVersioned, readAll } from '../api/http';
 import type {
   ContainerList, ComposeProjectList, FirewallConfiguration, ManagedDatabaseList, ManagedDatabaseStatus, ManagedFirewallState, MonitoringArchiveStatusList, Schemas,
   NodeAccount, NodeConfig, NodeList, NodeStatus, Overview, PeerTrustPolicy, PeerTrustStatus, PublicAddresses, ScheduledTaskList, SessionList, Account,
-  APIIdentity, APITokenList, EnrollmentTokenList, StorageTargetList, OperationList, NodeInfo, SharedStorageOverview, ThemeList,
+  APIIdentity, APITokenList, EnrollmentTokenList, StorageTargetList, Operation, OperationList, NodeInfo, SharedStorageOverview, ThemeList,
 } from '../api/types';
 import { createStore, useStore } from '../lib/store';
 import { useVisible } from '../lib/hooks';
@@ -134,10 +134,20 @@ export function useTasks(nodeId?: string) {
   });
 }
 
-export function useOperationsHistory(filters: { node_id?: string; module?: string; state?: string }) {
-  return useQuery({
-    queryKey: ['operations', 'history', filters],
-    queryFn: ({ signal }) => get<OperationList>('/operations', { signal, query: { ...filters, limit: 50 } }),
+export function useOperationsHistory(filters: { node_id?: string; module?: string; idempotency_key?: string; resource_id?: string }, id?: string) {
+  return useInfiniteQuery({
+    queryKey: ['operations', 'history', filters, id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ signal, pageParam }): Promise<OperationList> => {
+      if (!id) return get('/operations', { signal, query: { ...filters, limit: 50, cursor: pageParam } });
+      try {
+        return { items: [await get<Operation>(`/operations/${enc(id)}`, { signal })] };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { items: [] };
+        throw error;
+      }
+    },
+    getNextPageParam: (page) => page.next_cursor,
     placeholderData: keepPreviousData,
   });
 }

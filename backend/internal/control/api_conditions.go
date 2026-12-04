@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -12,6 +13,26 @@ import (
 
 	"github.com/jkfujr/opsd/internal/cluster"
 )
+
+func (s *Server) stage2Digests(kind, target, match string, raw []byte) (string, string, error) {
+	var value map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if !json.Valid(raw) || decoder.Decode(&value) != nil || value == nil {
+		return "", "", &cluster.Fault{Code: "invalid_request", Message: "请求参数无效"}
+	}
+	body, _ := json.Marshal([]any{kind, target, match, value})
+	digest := s.recovery.Digest("request", body)
+	// 资源版本约束参与原键一致性校验，业务意图按实际请求值比较。
+	delete(value, "expected_revision")
+	if kind == "renameNode" {
+		if name, ok := value["name"].(string); ok {
+			value["name"] = strings.TrimSpace(name)
+		}
+	}
+	body, _ = json.Marshal([]any{kind, target, value})
+	return digest, s.recovery.Digest("intent", body), nil
+}
 
 func conditionResource(s *Server, r *http.Request) string {
 	state := apiRequestOf(r.Context())

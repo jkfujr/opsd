@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError, call, setCsrf } from '../api/http';
 import type { CurrentSession } from '../api/types';
 import { queryClient } from './query';
+import { resetRecoveredRequests, restoreRequests } from './ops';
 
 const Context = createContext<CurrentSession | null>(null);
 export const LOGIN_KEY = 'opsd.t1.login';
@@ -83,6 +84,11 @@ export function endSession(loginAddress?: string, keepReturn = true) {
 }
 
 export function SessionProvider({ value, children }: { value: CurrentSession; children: ReactNode }) {
+  useEffect(() => {
+    const controller = new AbortController();
+    void restoreRequests(controller.signal);
+    return () => { controller.abort(); resetRecoveredRequests(); };
+  }, [value.session.id]);
   useEffect(() => {
     const onUnauthorized = () => {
       if (unauthorizedHolds > 0) { deferredUnauthorized = true; return; }

@@ -1735,6 +1735,27 @@ func (e PeerTrustScopeResultState) Valid() bool {
 	}
 }
 
+// Defines values for PendingRegistrationOperation.
+const (
+	PendingRegistrationOperationChangeDatabase     PendingRegistrationOperation = "changeDatabase"
+	PendingRegistrationOperationChangeNodeSettings PendingRegistrationOperation = "changeNodeSettings"
+	PendingRegistrationOperationRenameNode         PendingRegistrationOperation = "renameNode"
+)
+
+// Valid indicates whether the value is a known member of the PendingRegistrationOperation enum.
+func (e PendingRegistrationOperation) Valid() bool {
+	switch e {
+	case PendingRegistrationOperationChangeDatabase:
+		return true
+	case PendingRegistrationOperationChangeNodeSettings:
+		return true
+	case PendingRegistrationOperationRenameNode:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PortTargetProtocol.
 const (
 	PortTargetProtocolTcp PortTargetProtocol = "tcp"
@@ -1999,6 +2020,27 @@ func (e RequestReceiptState) Valid() bool {
 	case RequestReceiptStateCompleted:
 		return true
 	case RequestReceiptStateUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RequestRegistrationInputOperation.
+const (
+	RequestRegistrationInputOperationChangeDatabase     RequestRegistrationInputOperation = "changeDatabase"
+	RequestRegistrationInputOperationChangeNodeSettings RequestRegistrationInputOperation = "changeNodeSettings"
+	RequestRegistrationInputOperationRenameNode         RequestRegistrationInputOperation = "renameNode"
+)
+
+// Valid indicates whether the value is a known member of the RequestRegistrationInputOperation enum.
+func (e RequestRegistrationInputOperation) Valid() bool {
+	switch e {
+	case RequestRegistrationInputOperationChangeDatabase:
+		return true
+	case RequestRegistrationInputOperationChangeNodeSettings:
+		return true
+	case RequestRegistrationInputOperationRenameNode:
 		return true
 	default:
 		return false
@@ -4598,6 +4640,18 @@ type PendingOperations struct {
 	Items []Operation `json:"items"`
 }
 
+// PendingRegistration defines model for PendingRegistration.
+type PendingRegistration struct {
+	CreatedAt time.Time                    `json:"created_at"`
+	ExpiresAt time.Time                    `json:"expires_at"`
+	Key       string                       `json:"key"`
+	Operation PendingRegistrationOperation `json:"operation"`
+	Target    string                       `json:"target"`
+}
+
+// PendingRegistrationOperation defines model for PendingRegistration.Operation.
+type PendingRegistrationOperation string
+
 // PlanBaseline defines model for PlanBaseline.
 type PlanBaseline struct {
 	DefaultPolicies []DefaultPolicy   `json:"default_policies"`
@@ -4949,6 +5003,33 @@ type RequestReceipt struct {
 
 // RequestReceiptState defines model for RequestReceipt.State.
 type RequestReceiptState string
+
+// RequestRegistration defines model for RequestRegistration.
+type RequestRegistration struct {
+	Credential *string    `json:"credential,omitempty"`
+	Enabled    bool       `json:"enabled"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
+// RequestRegistrationInput defines model for RequestRegistrationInput.
+type RequestRegistrationInput struct {
+	Body              map[string]interface{}            `json:"body"`
+	IfMatch           *string                           `json:"if_match,omitempty"`
+	Operation         RequestRegistrationInputOperation `json:"operation"`
+	Password          *string                           `json:"password,omitempty"`
+	Reason            *string                           `json:"reason,omitempty"`
+	RepeatOperationId *string                           `json:"repeat_operation_id,omitempty"`
+	Target            string                            `json:"target"`
+}
+
+// RequestRegistrationInputOperation defines model for RequestRegistrationInput.Operation.
+type RequestRegistrationInputOperation string
+
+// RequestRegistrationList defines model for RequestRegistrationList.
+type RequestRegistrationList struct {
+	Enabled bool                  `json:"enabled"`
+	Items   []PendingRegistration `json:"items"`
+}
 
 // ResolveOperation defines model for ResolveOperation.
 type ResolveOperation struct {
@@ -5712,6 +5793,9 @@ type Error504 = Problem
 // Error507 defines model for Error507.
 type Error507 = Problem
 
+// ErrorRequestUnknown defines model for ErrorRequestUnknown.
+type ErrorRequestUnknown = Problem
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
@@ -5804,8 +5888,9 @@ type UpdateDatabaseClusterParams struct {
 
 // ChangeDatabaseParams defines parameters for ChangeDatabase.
 type ChangeDatabaseParams struct {
-	XCSRFToken     *string `json:"X-CSRF-Token,omitempty"`
-	IdempotencyKey string  `json:"Idempotency-Key"`
+	XCSRFToken            *string `json:"X-CSRF-Token,omitempty"`
+	IdempotencyKey        string  `json:"Idempotency-Key"`
+	IdempotencyCredential *string `json:"Idempotency-Credential,omitempty"`
 }
 
 // ChangeDatabaseCoordinatorParams defines parameters for ChangeDatabaseCoordinator.
@@ -5915,9 +6000,10 @@ type ListNodesParams struct {
 
 // RenameNodeParams defines parameters for RenameNode.
 type RenameNodeParams struct {
-	XCSRFToken     *string `json:"X-CSRF-Token,omitempty"`
-	IdempotencyKey string  `json:"Idempotency-Key"`
-	IfMatch        string  `json:"If-Match"`
+	XCSRFToken            *string `json:"X-CSRF-Token,omitempty"`
+	IdempotencyKey        string  `json:"Idempotency-Key"`
+	IfMatch               string  `json:"If-Match"`
+	IdempotencyCredential *string `json:"Idempotency-Credential,omitempty"`
 }
 
 // ChangeNodeAccountParams defines parameters for ChangeNodeAccount.
@@ -5971,9 +6057,10 @@ type RegenerateAPITokenParams struct {
 
 // ChangeNodeSettingsParams defines parameters for ChangeNodeSettings.
 type ChangeNodeSettingsParams struct {
-	XCSRFToken     *string `json:"X-CSRF-Token,omitempty"`
-	IdempotencyKey string  `json:"Idempotency-Key"`
-	IfMatch        string  `json:"If-Match"`
+	XCSRFToken            *string `json:"X-CSRF-Token,omitempty"`
+	IdempotencyKey        string  `json:"Idempotency-Key"`
+	IfMatch               string  `json:"If-Match"`
+	IdempotencyCredential *string `json:"Idempotency-Credential,omitempty"`
 }
 
 // DiscoverDatabasesParams defines parameters for DiscoverDatabases.
@@ -6114,9 +6201,22 @@ type ChangePeerTrustParams struct {
 	IfMatch    string  `json:"If-Match"`
 }
 
+// RegisterRequestParams defines parameters for RegisterRequest.
+type RegisterRequestParams struct {
+	XCSRFToken     *string `json:"X-CSRF-Token,omitempty"`
+	IdempotencyKey string  `json:"Idempotency-Key"`
+}
+
+// AcknowledgeRequestRegistrationParams defines parameters for AcknowledgeRequestRegistration.
+type AcknowledgeRequestRegistrationParams struct {
+	XCSRFToken *string `json:"X-CSRF-Token,omitempty"`
+}
+
 // GetRequestReceiptParams defines parameters for GetRequestReceipt.
 type GetRequestReceiptParams struct {
-	NodeId string `form:"node_id" json:"node_id"`
+	NodeId                string  `form:"node_id" json:"node_id"`
+	Recovery              *bool   `form:"recovery,omitempty" json:"recovery,omitempty"`
+	IdempotencyCredential *string `json:"Idempotency-Credential,omitempty"`
 }
 
 // ChangeAccountParams defines parameters for ChangeAccount.
@@ -6301,6 +6401,9 @@ type DecideOperationJSONRequestBody = OperationAction
 
 // ChangePeerTrustApplicationMergePatchPlusJSONRequestBody defines body for ChangePeerTrust for application/merge-patch+json ContentType.
 type ChangePeerTrustApplicationMergePatchPlusJSONRequestBody = PeerTrustPatch
+
+// RegisterRequestJSONRequestBody defines body for RegisterRequest for application/json ContentType.
+type RegisterRequestJSONRequestBody = RequestRegistrationInput
 
 // ChangeAccountApplicationMergePatchPlusJSONRequestBody defines body for ChangeAccount for application/merge-patch+json ContentType.
 type ChangeAccountApplicationMergePatchPlusJSONRequestBody = AccountChange
@@ -7212,6 +7315,15 @@ type ServerInterface interface {
 	// GetPeerTrustStatus 读取逐节点互信状态
 	// (GET /peer-trust/status)
 	GetPeerTrustStatus(w http.ResponseWriter, r *http.Request)
+	// ListRequestRegistrations �г����˶�����
+	// (GET /request-registrations)
+	ListRequestRegistrations(w http.ResponseWriter, r *http.Request)
+	// RegisterRequest �Ǽ�ԭ����
+	// (POST /request-registrations)
+	RegisterRequest(w http.ResponseWriter, r *http.Request, params RegisterRequestParams)
+	// AcknowledgeRequestRegistration ȷ���Ѷ���ԭ����
+	// (DELETE /request-registrations/{request_key})
+	AcknowledgeRequestRegistration(w http.ResponseWriter, r *http.Request, requestKey string, params AcknowledgeRequestRegistrationParams)
 	// GetRequestReceipt 查询原请求结果
 	// (GET /requests/{request_key})
 	GetRequestReceipt(w http.ResponseWriter, r *http.Request, requestKey string, params GetRequestReceiptParams)
@@ -8337,6 +8449,25 @@ func (siw *ServerInterfaceWrapper) ChangeDatabase(w http.ResponseWriter, r *http
 		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
 		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
 		return
+	}
+
+	// ------------- Optional header parameter "Idempotency-Credential" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Credential")]; found {
+		var IdempotencyCredential string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Credential", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Credential", valueList[0], &IdempotencyCredential, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Credential", Err: err})
+			return
+		}
+
+		params.IdempotencyCredential = &IdempotencyCredential
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -9544,6 +9675,25 @@ func (siw *ServerInterfaceWrapper) RenameNode(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// ------------- Optional header parameter "Idempotency-Credential" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Credential")]; found {
+		var IdempotencyCredential string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Credential", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Credential", valueList[0], &IdempotencyCredential, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Credential", Err: err})
+			return
+		}
+
+		params.IdempotencyCredential = &IdempotencyCredential
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RenameNode(w, r, nodeId, params)
 	}))
@@ -10331,6 +10481,25 @@ func (siw *ServerInterfaceWrapper) ChangeNodeSettings(w http.ResponseWriter, r *
 		err := fmt.Errorf("Header parameter If-Match is required, but not found")
 		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
 		return
+	}
+
+	// ------------- Optional header parameter "Idempotency-Credential" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Credential")]; found {
+		var IdempotencyCredential string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Credential", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Credential", valueList[0], &IdempotencyCredential, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Credential", Err: err})
+			return
+		}
+
+		params.IdempotencyCredential = &IdempotencyCredential
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -12527,6 +12696,134 @@ func (siw *ServerInterfaceWrapper) GetPeerTrustStatus(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListRequestRegistrations operation middleware
+func (siw *ServerInterfaceWrapper) ListRequestRegistrations(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRequestRegistrations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterRequest operation middleware
+func (siw *ServerInterfaceWrapper) RegisterRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RegisterRequestParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = &XCSRFToken
+
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterRequest(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeRequestRegistration operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeRequestRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "request_key" -------------
+	var requestKey string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "request_key", r.PathValue("request_key"), &requestKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "request_key", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcknowledgeRequestRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = &XCSRFToken
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeRequestRegistration(w, r, requestKey, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRequestReceipt operation middleware
 func (siw *ServerInterfaceWrapper) GetRequestReceipt(w http.ResponseWriter, r *http.Request) {
 
@@ -12556,6 +12853,40 @@ func (siw *ServerInterfaceWrapper) GetRequestReceipt(w http.ResponseWriter, r *h
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
 		}
 		return
+	}
+
+	// ------------- Optional query parameter "recovery" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "recovery", r.URL.Query(), &params.Recovery, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "recovery"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "recovery", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Credential" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Credential")]; found {
+		var IdempotencyCredential string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Credential", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Credential", valueList[0], &IdempotencyCredential, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Credential", Err: err})
+			return
+		}
+
+		params.IdempotencyCredential = &IdempotencyCredential
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -13824,6 +14155,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/peer-trust", wrapper.GetPeerTrust)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/peer-trust", wrapper.ChangePeerTrust)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/peer-trust/status", wrapper.GetPeerTrustStatus)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/request-registrations", wrapper.ListRequestRegistrations)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/request-registrations", wrapper.RegisterRequest)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/request-registrations/{request_key}", wrapper.AcknowledgeRequestRegistration)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/requests/{request_key}", wrapper.GetRequestReceipt)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/settings/account", wrapper.GetAccount)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/settings/account", wrapper.ChangeAccount)
@@ -14004,6 +14338,16 @@ type Error507ApplicationProblemPlusJSONResponse struct {
 	Body Problem
 
 	Headers Error507ResponseHeaders
+}
+
+type ErrorRequestUnknownResponseHeaders struct {
+	IdempotencyKey *string
+	XRequestID     *string
+}
+type ErrorRequestUnknownApplicationProblemPlusJSONResponse struct {
+	Body Problem
+
+	Headers ErrorRequestUnknownResponseHeaders
 }
 
 type GetAPIIdentityRequestObject struct {
@@ -21960,7 +22304,7 @@ func (response ChangeDatabase503ApplicationProblemPlusJSONResponse) VisitChangeD
 }
 
 type ChangeDatabase504ApplicationProblemPlusJSONResponse struct {
-	Error504ApplicationProblemPlusJSONResponse
+	ErrorRequestUnknownApplicationProblemPlusJSONResponse
 }
 
 func (response ChangeDatabase504ApplicationProblemPlusJSONResponse) VisitChangeDatabaseResponse(w http.ResponseWriter) error {
@@ -21970,6 +22314,9 @@ func (response ChangeDatabase504ApplicationProblemPlusJSONResponse) VisitChangeD
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.IdempotencyKey != nil {
+		w.Header().Set("Idempotency-Key", fmt.Sprint(*response.Headers.IdempotencyKey))
+	}
 	if response.Headers.XRequestID != nil {
 		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
 	}
@@ -29991,7 +30338,7 @@ func (response RenameNode503ApplicationProblemPlusJSONResponse) VisitRenameNodeR
 }
 
 type RenameNode504ApplicationProblemPlusJSONResponse struct {
-	Error504ApplicationProblemPlusJSONResponse
+	ErrorRequestUnknownApplicationProblemPlusJSONResponse
 }
 
 func (response RenameNode504ApplicationProblemPlusJSONResponse) VisitRenameNodeResponse(w http.ResponseWriter) error {
@@ -30001,6 +30348,9 @@ func (response RenameNode504ApplicationProblemPlusJSONResponse) VisitRenameNodeR
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.IdempotencyKey != nil {
+		w.Header().Set("Idempotency-Key", fmt.Sprint(*response.Headers.IdempotencyKey))
+	}
 	if response.Headers.XRequestID != nil {
 		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
 	}
@@ -34169,7 +34519,7 @@ func (response ChangeNodeSettings503ApplicationProblemPlusJSONResponse) VisitCha
 }
 
 type ChangeNodeSettings504ApplicationProblemPlusJSONResponse struct {
-	Error504ApplicationProblemPlusJSONResponse
+	ErrorRequestUnknownApplicationProblemPlusJSONResponse
 }
 
 func (response ChangeNodeSettings504ApplicationProblemPlusJSONResponse) VisitChangeNodeSettingsResponse(w http.ResponseWriter) error {
@@ -34179,6 +34529,9 @@ func (response ChangeNodeSettings504ApplicationProblemPlusJSONResponse) VisitCha
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.IdempotencyKey != nil {
+		w.Header().Set("Idempotency-Key", fmt.Sprint(*response.Headers.IdempotencyKey))
+	}
 	if response.Headers.XRequestID != nil {
 		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
 	}
@@ -48499,6 +48852,1047 @@ func (response GetPeerTrustStatus504ApplicationProblemPlusJSONResponse) VisitGet
 	return err
 }
 
+type ListRequestRegistrationsRequestObject struct {
+}
+
+type ListRequestRegistrationsResponseObject interface {
+	VisitListRequestRegistrationsResponse(w http.ResponseWriter) error
+}
+
+type ListRequestRegistrations200ResponseHeaders struct {
+	XRequestID string
+}
+
+type ListRequestRegistrations200JSONResponse struct {
+	Body    RequestRegistrationList
+	Headers ListRequestRegistrations200ResponseHeaders
+}
+
+func (response ListRequestRegistrations200JSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations400ApplicationProblemPlusJSONResponse struct {
+	Error400ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations400ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations401ApplicationProblemPlusJSONResponse struct {
+	Error401ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations401ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations403ApplicationProblemPlusJSONResponse struct {
+	Error403ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations403ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations404ApplicationProblemPlusJSONResponse struct {
+	Error404ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations404ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations405ApplicationProblemPlusJSONResponse struct {
+	Error405ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations405ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.Allow != nil {
+		w.Header().Set("Allow", fmt.Sprint(*response.Headers.Allow))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(405)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations406ApplicationProblemPlusJSONResponse struct {
+	Error406ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations406ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(406)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations409ApplicationProblemPlusJSONResponse struct {
+	Error409ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations409ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations412ApplicationProblemPlusJSONResponse struct {
+	Error412ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations412ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations413ApplicationProblemPlusJSONResponse struct {
+	Error413ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations413ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations415ApplicationProblemPlusJSONResponse struct {
+	Error415ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations415ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(415)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations422ApplicationProblemPlusJSONResponse struct {
+	Error422ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations422ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations428ApplicationProblemPlusJSONResponse struct {
+	Error428ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations428ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations429ApplicationProblemPlusJSONResponse struct {
+	Error429ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations429ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations500ApplicationProblemPlusJSONResponse struct {
+	Error500ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations500ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations503ApplicationProblemPlusJSONResponse struct {
+	Error503ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations503ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRequestRegistrations504ApplicationProblemPlusJSONResponse struct {
+	Error504ApplicationProblemPlusJSONResponse
+}
+
+func (response ListRequestRegistrations504ApplicationProblemPlusJSONResponse) VisitListRequestRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(504)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequestRequestObject struct {
+	Params RegisterRequestParams
+	Body   *RegisterRequestJSONRequestBody
+}
+
+type RegisterRequestResponseObject interface {
+	VisitRegisterRequestResponse(w http.ResponseWriter) error
+}
+
+type RegisterRequest200ResponseHeaders struct {
+	XRequestID string
+}
+
+type RegisterRequest200JSONResponse struct {
+	Body    RequestRegistration
+	Headers RegisterRequest200ResponseHeaders
+}
+
+func (response RegisterRequest200JSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest400ApplicationProblemPlusJSONResponse struct {
+	Error400ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest400ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest401ApplicationProblemPlusJSONResponse struct {
+	Error401ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest401ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest403ApplicationProblemPlusJSONResponse struct {
+	Error403ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest403ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest404ApplicationProblemPlusJSONResponse struct {
+	Error404ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest404ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest405ApplicationProblemPlusJSONResponse struct {
+	Error405ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest405ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.Allow != nil {
+		w.Header().Set("Allow", fmt.Sprint(*response.Headers.Allow))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(405)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest406ApplicationProblemPlusJSONResponse struct {
+	Error406ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest406ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(406)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest409ApplicationProblemPlusJSONResponse struct {
+	Error409ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest409ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest412ApplicationProblemPlusJSONResponse struct {
+	Error412ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest412ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest413ApplicationProblemPlusJSONResponse struct {
+	Error413ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest413ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest415ApplicationProblemPlusJSONResponse struct {
+	Error415ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest415ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(415)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest422ApplicationProblemPlusJSONResponse struct {
+	Error422ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest422ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest428ApplicationProblemPlusJSONResponse struct {
+	Error428ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest428ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest429ApplicationProblemPlusJSONResponse struct {
+	Error429ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest429ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest500ApplicationProblemPlusJSONResponse struct {
+	Error500ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest500ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest503ApplicationProblemPlusJSONResponse struct {
+	Error503ApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest503ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRequest504ApplicationProblemPlusJSONResponse struct {
+	ErrorRequestUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterRequest504ApplicationProblemPlusJSONResponse) VisitRegisterRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.IdempotencyKey != nil {
+		w.Header().Set("Idempotency-Key", fmt.Sprint(*response.Headers.IdempotencyKey))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(504)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistrationRequestObject struct {
+	RequestKey string `json:"request_key"`
+	Params     AcknowledgeRequestRegistrationParams
+}
+
+type AcknowledgeRequestRegistrationResponseObject interface {
+	VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeRequestRegistration204ResponseHeaders struct {
+	SetCookie  *string
+	XRequestID string
+}
+
+type AcknowledgeRequestRegistration204Response struct {
+	Headers AcknowledgeRequestRegistration204ResponseHeaders
+}
+
+func (response AcknowledgeRequestRegistration204Response) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(204)
+	return nil
+}
+
+type AcknowledgeRequestRegistration400ApplicationProblemPlusJSONResponse struct {
+	Error400ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration400ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration401ApplicationProblemPlusJSONResponse struct {
+	Error401ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration401ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration403ApplicationProblemPlusJSONResponse struct {
+	Error403ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration403ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration404ApplicationProblemPlusJSONResponse struct {
+	Error404ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration404ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration405ApplicationProblemPlusJSONResponse struct {
+	Error405ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration405ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.Allow != nil {
+		w.Header().Set("Allow", fmt.Sprint(*response.Headers.Allow))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(405)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration406ApplicationProblemPlusJSONResponse struct {
+	Error406ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration406ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(406)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration409ApplicationProblemPlusJSONResponse struct {
+	Error409ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration409ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration412ApplicationProblemPlusJSONResponse struct {
+	Error412ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration412ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration413ApplicationProblemPlusJSONResponse struct {
+	Error413ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration413ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration415ApplicationProblemPlusJSONResponse struct {
+	Error415ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration415ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(415)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration422ApplicationProblemPlusJSONResponse struct {
+	Error422ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration422ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration428ApplicationProblemPlusJSONResponse struct {
+	Error428ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration428ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration429ApplicationProblemPlusJSONResponse struct {
+	Error429ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration429ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration500ApplicationProblemPlusJSONResponse struct {
+	Error500ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration500ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration503ApplicationProblemPlusJSONResponse struct {
+	Error503ApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration503ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeRequestRegistration504ApplicationProblemPlusJSONResponse struct {
+	ErrorRequestUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeRequestRegistration504ApplicationProblemPlusJSONResponse) VisitAcknowledgeRequestRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.IdempotencyKey != nil {
+		w.Header().Set("Idempotency-Key", fmt.Sprint(*response.Headers.IdempotencyKey))
+	}
+	if response.Headers.XRequestID != nil {
+		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
+	}
+	w.WriteHeader(504)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetRequestReceiptRequestObject struct {
 	RequestKey string `json:"request_key"`
 	Params     GetRequestReceiptParams
@@ -48828,7 +50222,7 @@ func (response GetRequestReceipt503ApplicationProblemPlusJSONResponse) VisitGetR
 }
 
 type GetRequestReceipt504ApplicationProblemPlusJSONResponse struct {
-	Error504ApplicationProblemPlusJSONResponse
+	ErrorRequestUnknownApplicationProblemPlusJSONResponse
 }
 
 func (response GetRequestReceipt504ApplicationProblemPlusJSONResponse) VisitGetRequestReceiptResponse(w http.ResponseWriter) error {
@@ -48838,6 +50232,9 @@ func (response GetRequestReceipt504ApplicationProblemPlusJSONResponse) VisitGetR
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.IdempotencyKey != nil {
+		w.Header().Set("Idempotency-Key", fmt.Sprint(*response.Headers.IdempotencyKey))
+	}
 	if response.Headers.XRequestID != nil {
 		w.Header().Set("X-Request-ID", fmt.Sprint(*response.Headers.XRequestID))
 	}
@@ -56139,6 +57536,15 @@ type StrictServerInterface interface {
 	// GetPeerTrustStatus 读取逐节点互信状态
 	// (GET /peer-trust/status)
 	GetPeerTrustStatus(ctx context.Context, request GetPeerTrustStatusRequestObject) (GetPeerTrustStatusResponseObject, error)
+	// ListRequestRegistrations �г����˶�����
+	// (GET /request-registrations)
+	ListRequestRegistrations(ctx context.Context, request ListRequestRegistrationsRequestObject) (ListRequestRegistrationsResponseObject, error)
+	// RegisterRequest �Ǽ�ԭ����
+	// (POST /request-registrations)
+	RegisterRequest(ctx context.Context, request RegisterRequestRequestObject) (RegisterRequestResponseObject, error)
+	// AcknowledgeRequestRegistration ȷ���Ѷ���ԭ����
+	// (DELETE /request-registrations/{request_key})
+	AcknowledgeRequestRegistration(ctx context.Context, request AcknowledgeRequestRegistrationRequestObject) (AcknowledgeRequestRegistrationResponseObject, error)
 	// GetRequestReceipt 查询原请求结果
 	// (GET /requests/{request_key})
 	GetRequestReceipt(ctx context.Context, request GetRequestReceiptRequestObject) (GetRequestReceiptResponseObject, error)
@@ -59101,6 +60507,90 @@ func (sh *strictHandler) GetPeerTrustStatus(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetPeerTrustStatusResponseObject); ok {
 		if err := validResponse.VisitGetPeerTrustStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRequestRegistrations operation middleware
+func (sh *strictHandler) ListRequestRegistrations(w http.ResponseWriter, r *http.Request) {
+	var request ListRequestRegistrationsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRequestRegistrations(ctx, request.(ListRequestRegistrationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRequestRegistrations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRequestRegistrationsResponseObject); ok {
+		if err := validResponse.VisitListRequestRegistrationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterRequest operation middleware
+func (sh *strictHandler) RegisterRequest(w http.ResponseWriter, r *http.Request, params RegisterRequestParams) {
+	var request RegisterRequestRequestObject
+
+	request.Params = params
+
+	var body RegisterRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterRequest(ctx, request.(RegisterRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterRequestResponseObject); ok {
+		if err := validResponse.VisitRegisterRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeRequestRegistration operation middleware
+func (sh *strictHandler) AcknowledgeRequestRegistration(w http.ResponseWriter, r *http.Request, requestKey string, params AcknowledgeRequestRegistrationParams) {
+	var request AcknowledgeRequestRegistrationRequestObject
+
+	request.RequestKey = requestKey
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcknowledgeRequestRegistration(ctx, request.(AcknowledgeRequestRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeRequestRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeRequestRegistrationResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeRequestRegistrationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

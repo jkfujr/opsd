@@ -3,12 +3,13 @@ import { useParams, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { useQuery } from '@tanstack/react-query';
 import { Database, KeyRound, Plus, Trash2, UserPlus, ExternalLink, Shield, Ellipsis, Lock } from 'lucide-react';
-import { call, enc, get } from '../api/http';
+import { call, callProtected, enc, get } from '../api/http';
 import type { DatabaseBackupList, DatabaseChange, DatabaseProxySelection, ManagedDatabaseMember, ManagedDatabaseStatus, NodeStatus, Operation } from '../api/types';
 import { useDatabaseStatus, useNodes } from '../app/queries';
 import { useCommand } from '../app/commands';
 import { confirm } from '../app/confirm';
 import { ago, bytes, fullTime, n0 } from '../lib/format';
+import { useNow } from '../lib/hooks';
 import { Badge, Button, Card, CardHead, Dialog, Dot, Empty, ErrorNotice, Field, IconButton, Input, Menu, Notice, Select, Skeleton, Tabs, Tag } from '../ui/kit';
 import { clusterHealth, memberLabel, memberTone, proxyStatus } from './Databases';
 
@@ -19,6 +20,7 @@ export function DatabaseDetail() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'health';
   const health = useDatabaseStatus(id, 'health');
+  const now = useNow();
   const d = health.data;
   return (
     <div className="page">
@@ -27,7 +29,7 @@ export function DatabaseDetail() {
         <div className="nh-title">
           <span className="avatar"><Database /></span>
           <div className="col" style={{ gap: 4, minWidth: 0 }}>
-            <div className="row"><h1 className="ellipsis">{d?.cluster.name ?? '数据库集群'}</h1>{d && (() => { const h = clusterHealth(d); return <Badge tone={h.tone} dot>{h.known ? `${h.ok}/${h.total} 正常` : '读取中'}</Badge>; })()}</div>
+            <div className="row"><h1 className="ellipsis">{d?.cluster.name ?? '数据库集群'}</h1>{d && (() => { const h = clusterHealth(d, now); return <Badge tone={h.tone} dot>{h.known ? `${h.ok}/${h.total} 正常` : '读取中'}</Badge>; })()}</div>
             <div className="row muted wrap" style={{ fontSize: 13, gap: 12 }}>
               {d && <span className="mono">Galera {d.cluster.cluster_id.slice(0, 18)}</span>}
               {d && <span>版本 {d.cluster.revision}</span>}
@@ -42,10 +44,10 @@ export function DatabaseDetail() {
       ]} />
       <AnimatePresence mode="wait">
         <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
-          {tab === 'health' && <Members d={d} />}
+          {tab === 'health' && <Members d={d} now={now} />}
           {tab === 'schemas' && <Schemas id={id} base={d} />}
           {tab === 'users' && <Users id={id} base={d} />}
-          {tab === 'proxies' && <Proxies id={id} />}
+          {tab === 'proxies' && <Proxies id={id} now={now} />}
           {tab === 'backups' && <Backups id={id} />}
         </motion.div>
       </AnimatePresence>
@@ -53,7 +55,7 @@ export function DatabaseDetail() {
   );
 }
 
-function Members({ d }: { d?: ManagedDatabaseStatus }) {
+function Members({ d, now }: { d?: ManagedDatabaseStatus; now: number }) {
   const nodes = useNodes();
   if (!d) return <Card pad><Skeleton height={160} /></Card>;
   const directory = new Map(nodes.data?.items.map((node) => [node.id, node]));
@@ -64,7 +66,7 @@ function Members({ d }: { d?: ManagedDatabaseStatus }) {
         <div className="table-wrap">
           <table className="table">
             <thead><tr><th>成员</th><th>节点</th><th>状态</th><th className="num-cell">集群</th><th className="num-cell">连接</th><th className="num-cell hide-sm">收 / 发队列</th><th className="num-cell hide-sm">流控</th><th className="hide-sm">采集</th></tr></thead>
-            <tbody>{d.members.map((m) => <MemberRow key={`${m.node_id}/${m.instance_id}`} m={m} node={directory.get(m.node_id)} />)}</tbody>
+            <tbody>{d.members.map((m) => <MemberRow key={`${m.node_id}/${m.instance_id}`} m={m} node={directory.get(m.node_id)} now={now} />)}</tbody>
           </table>
         </div>
       </Card>
@@ -75,7 +77,7 @@ function Members({ d }: { d?: ManagedDatabaseStatus }) {
             <table className="table db-proxy-table">
               <thead><tr><th>代理</th><th>节点</th><th>管理地址</th><th>状态</th><th className="num-cell hide-sm">连接</th><th className="hide-sm">采集</th></tr></thead>
               <tbody>{d.proxies.map((m) => {
-                const status = proxyStatus(m);
+                const status = proxyStatus(m, now);
                 return (
                 <tr key={`${m.node_id}/${m.instance_id}`}>
                   <td><strong style={{ fontWeight: 560 }}>{m.name}</strong></td>
@@ -104,13 +106,13 @@ function ProxyNode({ node, nodeID }: { node?: NodeStatus; nodeID: string }) {
   return <span className="db-proxy-node"><span title={nodeID}>{node?.name || nodeID.slice(0, 12)}</span>{host && <span className="mono muted" title={address}>{host}</span>}</span>;
 }
 
-function MemberRow({ m, node }: { m: ManagedDatabaseMember; node?: NodeStatus }) {
+function MemberRow({ m, node, now }: { m: ManagedDatabaseMember; node?: NodeStatus; now: number }) {
   const s = m.status;
   return (
     <tr>
       <td><div className="col" style={{ gap: 0 }}><strong style={{ fontWeight: 560 }}>{m.name}</strong><span className="mono muted" style={{ fontSize: 12 }}>{m.address}</span></div></td>
       <td><div className="col" style={{ gap: 0 }}><span title={m.node_id}>{node?.name || m.node_id.slice(0, 12)}</span>{node?.address && <span className="mono muted" style={{ fontSize: 12 }}>{node.address}</span>}</div></td>
-      <td><div className="row wrap" style={{ gap: 4 }}><Badge tone={memberTone(m)} dot>{memberLabel(m)}</Badge>{s.read_only && <Tag>read_only</Tag>}</div></td>
+      <td><div className="row wrap" style={{ gap: 4 }}><Badge tone={memberTone(m, now)} dot>{memberLabel(m, now)}</Badge>{s.read_only && <Tag>read_only</Tag>}</div></td>
       <td className="num-cell">{s.cluster_size ?? '—'}</td>
       <td className="num-cell">{s.connections !== undefined ? `${n0(s.connections)}${s.max_connections ? ` / ${n0(s.max_connections)}` : ''}` : '—'}</td>
       <td className="num-cell hide-sm">{s.receive_queue ?? '—'} / {s.send_queue ?? '—'}</td>
@@ -124,7 +126,14 @@ function useChange(id: string, cluster?: ManagedDatabaseStatus) {
   return useCommand<{ label: string; change: Omit<DatabaseChange, 'expected_revision'> }, Operation>({
     label: (v) => v.label,
     node: cluster?.cluster.coordinator ?? '',
-    run: async (v, key) => (await call<Operation>('POST', `/database-clusters/${enc(id)}/changes`, { key, body: { ...v.change, expected_revision: cluster!.cluster.revision } })).data,
+    recoveryTarget: id,
+    run: async (v, key) => {
+      const path = `/database-clusters/${enc(id)}/changes`;
+      const options = { key, body: { ...v.change, expected_revision: cluster!.cluster.revision } };
+      return v.change.kind === 'create_database'
+        ? callProtected<Operation>('POST', path, 'changeDatabase', id, options)
+        : (await call<Operation>('POST', path, options)).data;
+    },
   });
 }
 
@@ -270,7 +279,7 @@ function randomPassword() {
   return Array.from(bytes_, (b) => chars[b % chars.length]).join('');
 }
 
-function Proxies({ id }: { id: string }) {
+function Proxies({ id, now }: { id: string; now: number }) {
   const q = useDatabaseStatus(id, 'proxies');
   const nodes = useNodes();
   if (q.isError) return <ErrorNotice error={q.error} retry={() => void q.refetch()} />;
@@ -280,7 +289,7 @@ function Proxies({ id }: { id: string }) {
   return (
     <div className="stack">
       {q.data.proxies.map((p) => {
-        const status = proxyStatus(p);
+        const status = proxyStatus(p, now);
         return (
         <Card key={`${p.node_id}/${p.instance_id}`}>
           <CardHead title={p.name} sub={<span className="db-proxy-node"><ProxyNode node={directory.get(p.node_id)} nodeID={p.node_id} /><span>管理地址 <span className="mono">{p.address || '—'}</span></span></span>} actions={<Badge tone={status.tone} dot>{status.label}</Badge>} />

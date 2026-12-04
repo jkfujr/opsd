@@ -9,26 +9,31 @@ import { useCommand } from '../app/commands';
 import { useSession } from '../app/session';
 import { ago, bytes, n0 } from '../lib/format';
 import { Badge, Button, Card, Dialog, Dot, Empty, ErrorNotice, Field, Input, Notice, PageHead, Skeleton, Tag, itemVariants, listVariants } from '../ui/kit';
-import { readLabel, readTone, type Tone } from '../lib/status';
+import { useNow } from '../lib/hooks';
+import { readLabel, readStateAt, readTone, type Tone } from '../lib/status';
 
 const memberStateLabel: Record<string, string> = {
   queued: '等待读取', reading: '读取中', stale: '数据过期', timeout: '读取超时', error: '读取失败',
   offline: '离线', unavailable: '不可用', mismatch: '身份不一致', unknown: '未知', ready: '正常',
 };
 
-export function memberTone(m: ManagedDatabaseMember): Tone {
+export function memberTone(m: ManagedDatabaseMember, now = Date.now()): Tone {
   const s = m.status;
   if (s.error || s.state === 'error' || s.state === 'timeout' || s.state === 'mismatch') return 'bad';
   if (s.state === 'offline' || s.state === 'unavailable') return 'idle';
+  const read = readStateAt(s.read, 30_000, now);
+  if (read !== 'ready') return readTone({ ...s.read, state: read });
   if (s.state === 'ready' || s.read.data_at) {
     if (s.primary === false || s.ready === false || s.synced === false) return 'warn';
     return 'ok';
   }
   return 'info';
 }
-export function memberLabel(m: ManagedDatabaseMember) {
+export function memberLabel(m: ManagedDatabaseMember, now = Date.now()) {
   const s = m.status;
   if (s.error) return s.error.message;
+  const read = readStateAt(s.read, 30_000, now);
+  if (read !== 'ready') return readLabel[read];
   if (s.state === 'ready' || s.read.data_at) {
     if (s.synced === false) return '未同步';
     if (s.primary === false) return '非主分区';
@@ -38,9 +43,9 @@ export function memberLabel(m: ManagedDatabaseMember) {
   return memberStateLabel[s.state] ?? s.state;
 }
 
-export function proxyStatus(m: ManagedDatabaseMember): { label: string; tone: Tone; pending: boolean } {
+export function proxyStatus(m: ManagedDatabaseMember, now = Date.now()): { label: string; tone: Tone; pending: boolean } {
   const s = m.status;
-  const read = s.read.state;
+  const read = readStateAt(s.read, 60_000, now);
   if (read === 'timeout' || read === 'error' || read === 'offline' || read === 'stale') {
     return { label: readLabel[read], tone: read === 'stale' ? 'warn' : readTone(s.read), pending: false };
   }
@@ -55,9 +60,9 @@ export function proxyStatus(m: ManagedDatabaseMember): { label: string; tone: To
   if (s.pending_changes === false) return { label: '已同步', tone: 'ok', pending: false };
   return { label: '未知', tone: 'idle', pending: false };
 }
-export function clusterHealth(d: ManagedDatabaseStatus) {
+export function clusterHealth(d: ManagedDatabaseStatus, now = Date.now()) {
   const known = d.members.filter((m) => m.status.read.data_at || m.status.state === 'ready');
-  const ok = d.members.filter((m) => memberTone(m) === 'ok').length;
+  const ok = d.members.filter((m) => memberTone(m, now) === 'ok').length;
   const tone: Tone = !known.length ? 'info' : ok === d.members.length ? 'ok' : ok === 0 ? 'bad' : 'warn';
   return { ok, total: d.members.length, tone, known: known.length };
 }
@@ -104,7 +109,8 @@ function SharedStorageBanner() {
 }
 
 function ClusterCard({ d, onOpen }: { d: ManagedDatabaseStatus; onOpen: () => void }) {
-  const h = clusterHealth(d);
+  const now = useNow();
+  const h = clusterHealth(d, now);
   const connections = d.members.reduce((a, m) => a + (m.status.connections ?? 0), 0);
   const version = d.members.find((m) => m.status.version)?.status.version;
   return (
@@ -124,9 +130,9 @@ function ClusterCard({ d, onOpen }: { d: ManagedDatabaseStatus; onOpen: () => vo
           <div><b>{n0(connections)}</b><span>连接</span></div>
         </div>
         <div className="db-members">
-          {d.members.map((m) => <span key={`${m.node_id}/${m.instance_id}`} className="db-member" title={memberLabel(m)}><Dot tone={memberTone(m)} />{m.name}</span>)}
+          {d.members.map((m) => <span key={`${m.node_id}/${m.instance_id}`} className="db-member" title={memberLabel(m, now)}><Dot tone={memberTone(m, now)} />{m.name}</span>)}
           {d.proxies.map((p) => {
-            const status = proxyStatus(p);
+            const status = proxyStatus(p, now);
             return <span key={`p${p.node_id}/${p.instance_id}`} className="db-member" title={status.label}><Dot tone={status.tone} />{p.name}<Tag>proxy</Tag></span>;
           })}
         </div>

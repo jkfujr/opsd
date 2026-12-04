@@ -1,6 +1,6 @@
 // 操作追踪：202 受理后持续读取原 Operation，直到进入终态；同时合并其他会话产生的待处理操作。
-import { call, get, isUnknown, newKey, ApiError, enc } from '../api/http';
-import type { Operation, OperationList, RequestReceipt } from '../api/types';
+import { acknowledgeRequest, call, get, isUnknown, newKey, ApiError, enc } from '../api/http';
+import type { Operation, OperationList, RequestReceipt, Schemas } from '../api/types';
 import { createStore } from '../lib/store';
 import { isTerminal, operationTitle } from '../lib/status';
 import { invalidateResource } from './query';
@@ -19,6 +19,9 @@ export interface PendingRequest {
   nodeId: string;
   label: string;
   at: number;
+  recovery?: boolean;
+  blocked?: boolean;
+  expiresAt?: string;
   message?: string;
   checking?: boolean;
 }
@@ -32,12 +35,12 @@ export interface OpsState {
 
 const REQ_KEY = 'opsd.t1.requests';
 const loadRequests = (): PendingRequest[] => {
-  try { const v = JSON.parse(sessionStorage.getItem(REQ_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((r) => typeof r.key === 'string' && typeof r.nodeId === 'string') : []; } catch { return []; }
+  try { const v = JSON.parse(sessionStorage.getItem(REQ_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((r) => typeof r.key === 'string' && typeof r.nodeId === 'string' && !r.recovery) : []; } catch { return []; }
 };
 
 export const ops = createStore<OpsState>({ items: {}, requests: loadRequests(), open: false });
 ops.subscribe(() => {
-  try { sessionStorage.setItem(REQ_KEY, JSON.stringify(ops.get().requests.map(({ checking: _c, ...r }) => r))); } catch { /* 忽略 */ }
+  try { sessionStorage.setItem(REQ_KEY, JSON.stringify(ops.get().requests.filter((r) => !r.recovery).map(({ checking: _c, ...r }) => r))); } catch { /* 忽略 */ }
 });
 
 const subjectResources: Record<Operation['subject'], string[]> = {
@@ -85,6 +88,15 @@ export function track(op: Operation, label?: string) {
 }
 
 export function openDock(focus?: string) { ops.set((s) => ({ ...s, open: true, focus })); }
+export async function showOperation(id: string) {
+  try {
+    const op = await get<Operation>(`/operations/${enc(id)}`);
+    upsert(op);
+    openDock(id);
+  } catch (error) {
+    toast(error instanceof ApiError ? error.message : '暂时无法读取原操作', 'warn');
+  }
+}
 export function closeDock() { ops.set((s) => ({ ...s, open: false, focus: undefined })); }
 export function toggleDock() { ops.set((s) => ({ ...s, open: !s.open, focus: undefined })); }
 export function forget(id: string) { ops.set((s) => { const items = { ...s.items }; delete items[id]; return { ...s, items }; }); }
@@ -97,7 +109,7 @@ async function refresh(id: string) {
     const op = await get<Operation>(`/operations/${enc(id)}`);
     upsert(op);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) forget(id);
+    if (error instanceof ApiError && error.status === 403) forget(id);
   }
 }
 
@@ -136,6 +148,34 @@ export async function syncPending() {
   } catch { /* 下次重试 */ }
 }
 
+const handled = new Set<string>();
+const registrationLabels = { renameNode: '修改节点名称', changeNodeSettings: '保存节点配置', changeDatabase: '创建数据库' };
+
+export async function restoreRequests(signal: AbortSignal) {
+  try {
+    const result = await get<Schemas['RequestRegistrationList']>('/request-registrations', { signal });
+    if (signal.aborted) return;
+    const visible = new Set(result.items.map((item) => item.key));
+    ops.set((state) => ({
+      ...state,
+      requests: state.requests.flatMap((item) => item.recovery && !visible.has(item.key) ? [] : [item]),
+    }));
+    for (const item of result.items) {
+      if (handled.has(item.key)) continue;
+      rememberRequest(item.key, item.target, registrationLabels[item.operation], true, Date.parse(item.created_at), item.expires_at);
+    }
+  } catch (error) {
+    if (!signal.aborted && error instanceof ApiError && error.status === 403) {
+      ops.set((state) => ({ ...state, requests: state.requests.filter((item) => !item.recovery) }));
+    }
+  }
+}
+
+export function resetRecoveredRequests() {
+  handled.clear();
+  ops.set((state) => ({ ...state, requests: state.requests.filter((item) => !item.recovery) }));
+}
+
 export function onOperationsChanged() {
   void syncPending();
   for (const t of Object.values(ops.get().items)) if (!isTerminal(t.op)) void refresh(t.op.id);
@@ -156,11 +196,14 @@ export async function decide(op: Operation, action: 'confirm' | 'cancel' | 'reco
 }
 
 // ── 结果未知的请求：保留原键，只查询原回执，不换键重发 ─────────────
-export function rememberRequest(key: string, nodeId: string, label: string) {
-  ops.set((s) => (s.requests.some((r) => r.key === key) ? s : { ...s, requests: [...s.requests, { key, nodeId, label, at: Date.now() }] }));
+export function rememberRequest(key: string, nodeId: string, label: string, recovery = false, at = Date.now(), expiresAt?: string) {
+  ops.set((s) => (s.requests.some((r) => r.key === key) ? s : { ...s, requests: [...s.requests, { key, nodeId, label, at, recovery, expiresAt }] }));
   ensureLoop();
 }
-export function forgetRequest(key: string) { ops.set((s) => ({ ...s, requests: s.requests.filter((r) => r.key !== key) })); }
+export function forgetRequest(key: string) {
+  if (ops.get().requests.some((r) => r.key === key && r.recovery)) handled.add(key);
+  ops.set((s) => ({ ...s, requests: s.requests.filter((r) => r.key !== key) }));
+}
 
 export async function checkRequest(key: string): Promise<'operation' | 'completed' | 'pending' | 'missing'> {
   const req = ops.get().requests.find((r) => r.key === key);
@@ -168,9 +211,10 @@ export async function checkRequest(key: string): Promise<'operation' | 'complete
   const patch = (p: Partial<PendingRequest>) => ops.set((s) => ({ ...s, requests: s.requests.map((r) => (r.key === key ? { ...r, ...p } : r)) }));
   patch({ checking: true, message: undefined });
   try {
-    const receipt = await get<RequestReceipt>(`/requests/${enc(key)}`, { query: { node_id: req.nodeId } });
+    const receipt = await get<RequestReceipt>(`/requests/${enc(key)}`, { query: { node_id: req.nodeId, recovery: req.recovery || undefined } });
     if (receipt.operation_id) {
       const op = await get<Operation>(`/operations/${enc(receipt.operation_id)}`);
+      if (req.recovery) void acknowledgeRequest(key);
       forgetRequest(key);
       track(op, req.label);
       return 'operation';
@@ -185,7 +229,8 @@ export async function checkRequest(key: string): Promise<'operation' | 'complete
     return 'pending';
   } catch (error) {
     const missing = error instanceof ApiError && error.status === 404;
-    patch({ checking: false, message: missing ? '尚未找到原请求记录（不代表不会受理），请稍后再查' : isUnknown(error) ? '目标暂时无法核对' : (error as Error).message });
+    const blocked = error instanceof ApiError && error.status === 403;
+    patch({ checking: false, blocked, message: missing ? '尚未查到原请求，请稍后核对' : blocked ? '当前账号无权核对此请求' : isUnknown(error) ? '目标暂时无法核对' : (error as Error).message });
     return 'pending';
   }
 }

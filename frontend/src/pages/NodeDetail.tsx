@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowDown, ArrowUp, Boxes, Eye, Globe, KeyRound, RefreshCw, Save, ShieldCheck, ShieldOff, SquareTerminal, Pencil } from 'lucide-react';
-import { call, enc, errorText } from '../api/http';
+import { ApiError, call, callProtected, enc, errorText, get, type RepeatConfirmation } from '../api/http';
 import type { NodeAccount, NodeConfig, NodeInfo, NodePassword, Operation, PublicAddresses, PublicAddress } from '../api/types';
 import { useLive, useNode, useNodeAccount, useNodeConfig, useNodeStatus, useOverview, usePublicAddresses } from '../app/queries';
 import { useCommand } from '../app/commands';
 import { confirm } from '../app/confirm';
 import { invalidateResource } from '../app/query';
 import { ago, bytes, fullTime, initials, pct, rate, ratio } from '../lib/format';
-import { usageTone } from '../lib/status';
+import { operationStateLabel, usageTone } from '../lib/status';
 import { AreaChart, Spark } from '../ui/charts';
 import { Badge, Button, Card, CardHead, CopyText, Dialog, Dot, ErrorNotice, Field, Input, Notice, Ring, Skeleton, Switch, Tabs, Tag, Textarea } from '../ui/kit';
 
@@ -185,13 +186,14 @@ function RenameDialog({ open, onClose, id, info }: { open: boolean; onClose: () 
   const rename = useCommand<string, Operation>({
     label: '修改节点名称',
     node: id,
-    run: async (value, key) => (await call<Operation>('PATCH', `/nodes/${enc(id)}`, { key, ifMatch: info?.etag, body: { name: value } })).data,
+    run: (value, key, repeat) => callProtected<Operation>('PATCH', `/nodes/${enc(id)}`, 'renameNode', id, { key, ifMatch: info?.etag, body: { name: value } }, repeat),
     onSuccess: onClose,
     onConflict: () => invalidateResource('nodes'),
   });
   return (
     <Dialog open={open} onClose={onClose} title="修改节点名称" width={440} footer={<><Button variant="ghost" onClick={onClose}>取消</Button><Button variant="primary" busy={rename.busy} disabled={!name.trim() || name.trim() === info?.value.name} onClick={() => void rename.run(name.trim())}>保存</Button></>}>
-      <Field label="名称"><Input value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={64} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) void rename.run(name.trim()); }} /></Field>
+      <Field label="名称"><Input value={name} onChange={(e) => { setName(e.target.value); rename.reset(); }} autoFocus maxLength={64} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim() && name.trim() !== info?.value.name) void rename.run(name.trim()); }} /></Field>
+      {open && name.trim() !== info?.value.name && <RepeatNodeChange error={rename.error} target={info?.value.name ?? id} previous={info?.value.name} next={name.trim()} busy={rename.busy} run={(confirmation) => rename.run(name.trim(), confirmation)} />}
     </Dialog>
   );
 }
@@ -206,21 +208,22 @@ function ConfigTab({ id }: { id: string }) {
   const endpoints = endpointText.split('\n').map((endpoint) => endpoint.trim()).filter(Boolean);
   const endpointError = endpoints.length > 7 && (draft.endpoints !== undefined || draft.address !== undefined) ? '最多可保存 7 个备用端点' : undefined;
   const dirty = Object.keys(draft).length > 0;
+  const body = {
+    ...draft,
+    ...(draft.address === undefined ? {} : { address_mode: 'manual' }),
+    ...(draft.endpoints === undefined ? {} : { endpoints }),
+  };
   const save = useCommand<void, Operation>({
     label: '保存节点配置',
     node: id,
-    run: async (_v, key) => {
-      const body = {
-        ...draft,
-        ...(draft.address === undefined ? {} : { address_mode: 'manual' }),
-        ...(draft.endpoints === undefined ? {} : { endpoints }),
-      };
-      return (await call<Operation>('PATCH', `/nodes/${enc(id)}/configuration`, { key, ifMatch: config.data?.etag, body })).data;
-    },
+    run: (_v, key, repeat) => callProtected<Operation>('PATCH', `/nodes/${enc(id)}/configuration`, 'changeNodeSettings', id, { key, ifMatch: config.data?.etag, body }, repeat),
     onSuccess: () => setDraft({}),
     onConflict: () => void config.refetch(),
   });
-  const set = <K extends keyof NodeConfig>(k: K, v: NodeConfig[K]) => setDraft((d) => { const next: Partial<NodeConfig> = { ...d }; if (value && value[k] === v) delete next[k]; else next[k] = v; return next; });
+  const set = <K extends keyof NodeConfig>(k: K, v: NodeConfig[K]) => {
+    save.reset();
+    setDraft((d) => { const next: Partial<NodeConfig> = { ...d }; if (value && value[k] === v) delete next[k]; else next[k] = v; return next; });
+  };
   if (config.isError) return <ErrorNotice error={config.error} retry={() => void config.refetch()} />;
   if (!merged) return <Card pad><div className="stack">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} height={36} />)}</div></Card>;
   return (
@@ -255,7 +258,46 @@ function ConfigTab({ id }: { id: string }) {
           <Field label="历史采集间隔（分钟）"><Input type="number" min={1} max={60} value={merged.interval_minutes} onChange={(e) => set('interval_minutes', Number(e.target.value))} /></Field>
         </div>
       </Card>
-      <SaveBar dirty={dirty} busy={save.busy} onReset={() => setDraft({})} onSave={() => void save.run()} disabled={!!value?.cached || !!endpointError} />
+      {dirty && !value?.cached && !endpointError && <RepeatNodeChange error={save.error} target={value?.name ?? id}
+        previous={JSON.stringify(Object.fromEntries(Object.keys(body).map((key) => [key, value?.[key as keyof NodeConfig]])), null, 2)}
+        next={JSON.stringify(body, null, 2)} busy={save.busy} run={(confirmation) => save.run(undefined, confirmation)} />}
+      <SaveBar dirty={dirty} busy={save.busy} onReset={() => { setDraft({}); save.reset(); }} onSave={() => void save.run()} disabled={!!value?.cached || !!endpointError} />
+    </div>
+  );
+}
+
+function RepeatNodeChange({ error, target, previous, next, busy, run }: {
+  error: unknown; target: string; previous?: string; next: string; busy: boolean;
+  run: (confirmation: RepeatConfirmation) => Promise<unknown>;
+}) {
+  const id = error instanceof ApiError && error.code === 'duplicate_intent' ? error.operationId : undefined;
+  const query = useQuery({ queryKey: ['operations', 'repeat', id], enabled: !!id, queryFn: ({ signal }) => get<Operation>(`/operations/${enc(id!)}`, { signal }), retry: false });
+  const [reason, setReason] = useState('');
+  const [password, setPassword] = useState('');
+  const [open, setOpen] = useState(false);
+  if (!id) return null;
+  const operation = query.data;
+  if (operation?.state !== 'succeeded' || operation.result_pending_sync) {
+    return <Notice tone="warn">{operation ? `原操作${operationStateLabel[operation.state]}` : query.isPending ? '正在读取原操作' : '原操作暂时无法读取'}</Notice>;
+  }
+  const close = () => { setOpen(false); setPassword(''); setReason(''); };
+  return (
+    <div className="stack">
+      <Button size="sm" onClick={() => setOpen(true)}>再执行一次</Button>
+      <Dialog open={open} onClose={close} title="再次执行" footer={
+        <><Button variant="ghost" onClick={close}>取消</Button><Button variant="primary" busy={busy} disabled={!reason.trim() || !password}
+          onClick={() => { void run({ repeat_operation_id: id, reason: reason.trim(), password }); close(); }}>确认执行</Button></>
+      }>
+        <dl className="kv">
+          <dt>原操作 ID</dt><dd><CopyText value={id} /></dd>
+          <dt>原结果</dt><dd>{operationStateLabel[operation.state]}</dd>
+          <dt>目标</dt><dd>{target}</dd>
+          <dt>当前值</dt><dd><pre>{previous ?? '—'}</pre></dd>
+          <dt>提交值</dt><dd><pre>{next}</pre></dd>
+        </dl>
+        <Field label="执行原因"><Input value={reason} maxLength={256} onChange={(e) => setReason(e.target.value)} /></Field>
+        <Field label="管理员密码"><Input value={password} type="password" autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} /></Field>
+      </Dialog>
     </div>
   );
 }

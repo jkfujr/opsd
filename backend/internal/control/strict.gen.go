@@ -4171,6 +4171,138 @@ func (a *strictAPI) GetPeerTrustStatus(ctx context.Context, request httpapi.GetP
 	return nil, fmt.Errorf("GetPeerTrustStatus 返回未声明状态 %d", w.status())
 }
 
+func (a *strictAPI) ListRequestRegistrations(ctx context.Context, request httpapi.ListRequestRegistrationsRequestObject) (httpapi.ListRequestRegistrationsResponseObject, error) {
+	r := strictRequest(ctx)
+	w := newAPIResponse(r)
+	a.server.ListRequestRegistrations(w, r)
+	a.server.prepareAPIResponse(w, r)
+	switch w.status() {
+	case 200:
+		return strictResponse[httpapi.ListRequestRegistrations200JSONResponse](w)
+	case 400:
+		return strictResponse[httpapi.ListRequestRegistrations400ApplicationProblemPlusJSONResponse](w)
+	case 401:
+		return strictResponse[httpapi.ListRequestRegistrations401ApplicationProblemPlusJSONResponse](w)
+	case 403:
+		return strictResponse[httpapi.ListRequestRegistrations403ApplicationProblemPlusJSONResponse](w)
+	case 404:
+		return strictResponse[httpapi.ListRequestRegistrations404ApplicationProblemPlusJSONResponse](w)
+	case 405:
+		return strictResponse[httpapi.ListRequestRegistrations405ApplicationProblemPlusJSONResponse](w)
+	case 406:
+		return strictResponse[httpapi.ListRequestRegistrations406ApplicationProblemPlusJSONResponse](w)
+	case 409:
+		return strictResponse[httpapi.ListRequestRegistrations409ApplicationProblemPlusJSONResponse](w)
+	case 412:
+		return strictResponse[httpapi.ListRequestRegistrations412ApplicationProblemPlusJSONResponse](w)
+	case 413:
+		return strictResponse[httpapi.ListRequestRegistrations413ApplicationProblemPlusJSONResponse](w)
+	case 415:
+		return strictResponse[httpapi.ListRequestRegistrations415ApplicationProblemPlusJSONResponse](w)
+	case 422:
+		return strictResponse[httpapi.ListRequestRegistrations422ApplicationProblemPlusJSONResponse](w)
+	case 428:
+		return strictResponse[httpapi.ListRequestRegistrations428ApplicationProblemPlusJSONResponse](w)
+	case 429:
+		return strictResponse[httpapi.ListRequestRegistrations429ApplicationProblemPlusJSONResponse](w)
+	case 500:
+		return strictResponse[httpapi.ListRequestRegistrations500ApplicationProblemPlusJSONResponse](w)
+	case 503:
+		return strictResponse[httpapi.ListRequestRegistrations503ApplicationProblemPlusJSONResponse](w)
+	case 504:
+		return strictResponse[httpapi.ListRequestRegistrations504ApplicationProblemPlusJSONResponse](w)
+	}
+	return nil, fmt.Errorf("ListRequestRegistrations 返回未声明状态 %d", w.status())
+}
+
+func (a *strictAPI) RegisterRequest(ctx context.Context, request httpapi.RegisterRequestRequestObject) (httpapi.RegisterRequestResponseObject, error) {
+	r := strictRequest(ctx)
+	w := newAPIResponse(r)
+	a.server.RegisterRequest(w, r, request.Params)
+	a.server.prepareAPIResponse(w, r)
+	switch w.status() {
+	case 200:
+		return strictResponse[httpapi.RegisterRequest200JSONResponse](w)
+	case 400:
+		return strictResponse[httpapi.RegisterRequest400ApplicationProblemPlusJSONResponse](w)
+	case 401:
+		return strictResponse[httpapi.RegisterRequest401ApplicationProblemPlusJSONResponse](w)
+	case 403:
+		return strictResponse[httpapi.RegisterRequest403ApplicationProblemPlusJSONResponse](w)
+	case 404:
+		return strictResponse[httpapi.RegisterRequest404ApplicationProblemPlusJSONResponse](w)
+	case 405:
+		return strictResponse[httpapi.RegisterRequest405ApplicationProblemPlusJSONResponse](w)
+	case 406:
+		return strictResponse[httpapi.RegisterRequest406ApplicationProblemPlusJSONResponse](w)
+	case 409:
+		return strictResponse[httpapi.RegisterRequest409ApplicationProblemPlusJSONResponse](w)
+	case 412:
+		return strictResponse[httpapi.RegisterRequest412ApplicationProblemPlusJSONResponse](w)
+	case 413:
+		return strictResponse[httpapi.RegisterRequest413ApplicationProblemPlusJSONResponse](w)
+	case 415:
+		return strictResponse[httpapi.RegisterRequest415ApplicationProblemPlusJSONResponse](w)
+	case 422:
+		return strictResponse[httpapi.RegisterRequest422ApplicationProblemPlusJSONResponse](w)
+	case 428:
+		return strictResponse[httpapi.RegisterRequest428ApplicationProblemPlusJSONResponse](w)
+	case 429:
+		return strictResponse[httpapi.RegisterRequest429ApplicationProblemPlusJSONResponse](w)
+	case 500:
+		return strictResponse[httpapi.RegisterRequest500ApplicationProblemPlusJSONResponse](w)
+	case 503:
+		return strictResponse[httpapi.RegisterRequest503ApplicationProblemPlusJSONResponse](w)
+	case 504:
+		return strictResponse[httpapi.RegisterRequest504ApplicationProblemPlusJSONResponse](w)
+	}
+	return nil, fmt.Errorf("RegisterRequest 返回未声明状态 %d", w.status())
+}
+
+func (a *strictAPI) AcknowledgeRequestRegistration(ctx context.Context, request httpapi.AcknowledgeRequestRegistrationRequestObject) (httpapi.AcknowledgeRequestRegistrationResponseObject, error) {
+	r := strictRequest(ctx)
+	w := newAPIResponse(r)
+	a.server.AcknowledgeRequestRegistration(w, r, request.RequestKey, request.Params)
+	a.server.prepareAPIResponse(w, r)
+	switch w.status() {
+	case 204:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration204Response](w)
+	case 400:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration400ApplicationProblemPlusJSONResponse](w)
+	case 401:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration401ApplicationProblemPlusJSONResponse](w)
+	case 403:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration403ApplicationProblemPlusJSONResponse](w)
+	case 404:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration404ApplicationProblemPlusJSONResponse](w)
+	case 405:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration405ApplicationProblemPlusJSONResponse](w)
+	case 406:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration406ApplicationProblemPlusJSONResponse](w)
+	case 409:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration409ApplicationProblemPlusJSONResponse](w)
+	case 412:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration412ApplicationProblemPlusJSONResponse](w)
+	case 413:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration413ApplicationProblemPlusJSONResponse](w)
+	case 415:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration415ApplicationProblemPlusJSONResponse](w)
+	case 422:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration422ApplicationProblemPlusJSONResponse](w)
+	case 428:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration428ApplicationProblemPlusJSONResponse](w)
+	case 429:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration429ApplicationProblemPlusJSONResponse](w)
+	case 500:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration500ApplicationProblemPlusJSONResponse](w)
+	case 503:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration503ApplicationProblemPlusJSONResponse](w)
+	case 504:
+		return strictResponse[httpapi.AcknowledgeRequestRegistration504ApplicationProblemPlusJSONResponse](w)
+	}
+	return nil, fmt.Errorf("AcknowledgeRequestRegistration 返回未声明状态 %d", w.status())
+}
+
 func (a *strictAPI) GetRequestReceipt(ctx context.Context, request httpapi.GetRequestReceiptRequestObject) (httpapi.GetRequestReceiptResponseObject, error) {
 	r := strictRequest(ctx)
 	w := newAPIResponse(r)

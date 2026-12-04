@@ -898,7 +898,7 @@
             "$ref": "#/components/responses/Error503"
           },
           "504": {
-            "$ref": "#/components/responses/Error504"
+            "$ref": "#/components/responses/ErrorRequestUnknown"
           }
         },
         "parameters": [
@@ -935,6 +935,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Credential",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 5500
+            }
           }
         ],
         "requestBody": {
@@ -965,7 +974,7 @@
         "x-opsd-idempotent": true,
         "x-opsd-condition": "match",
         "x-opsd-version": "node",
-        "description": " 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。"
+        "description": " 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。 ��������ָ�ʱ���ܱ����������ȵǼ�ԭ����"
       }
     },
     "/nodes/{node_id}/status": {
@@ -2297,6 +2306,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Credential",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 5500
+            }
           }
         ],
         "responses": {
@@ -2370,7 +2388,7 @@
             "$ref": "#/components/responses/Error503"
           },
           "504": {
-            "$ref": "#/components/responses/Error504"
+            "$ref": "#/components/responses/ErrorRequestUnknown"
           }
         },
         "requestBody": {
@@ -2399,7 +2417,7 @@
         "x-opsd-idempotent": true,
         "x-opsd-condition": "match",
         "x-opsd-version": "configuration",
-        "description": " 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。"
+        "description": " 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。 ��������ָ�ʱ���ܱ����������ȵǼ�ԭ����"
       }
     },
     "/nodes/{node_id}/account": {
@@ -4879,6 +4897,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Credential",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 5500
+            }
+          },
+          {
+            "name": "recovery",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4946,7 +4980,7 @@
             "$ref": "#/components/responses/Error503"
           },
           "504": {
-            "$ref": "#/components/responses/Error504"
+            "$ref": "#/components/responses/ErrorRequestUnknown"
           }
         },
         "x-opsd-access": {
@@ -7678,7 +7712,7 @@
             "$ref": "#/components/responses/Error503"
           },
           "504": {
-            "$ref": "#/components/responses/Error504"
+            "$ref": "#/components/responses/ErrorRequestUnknown"
           }
         },
         "parameters": [
@@ -7706,6 +7740,15 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "Idempotency-Credential",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 5500
             }
           }
         ],
@@ -7735,7 +7778,7 @@
           }
         ],
         "x-opsd-idempotent": true,
-        "description": " Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。"
+        "description": " Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 ��������ָ�ʱ���ܱ����������ȵǼ�ԭ����"
       }
     },
     "/database-clusters/{id}/backups": {
@@ -14048,6 +14091,318 @@
             "$ref": "#/components/responses/Error507"
           }
         }
+      }
+    },
+    "/request-registrations": {
+      "get": {
+        "operationId": "listRequestRegistrations",
+        "summary": "�г����˶�����",
+        "tags": [
+          "operations"
+        ],
+        "x-opsd-access": {
+          "level": "read",
+          "mode": "either",
+          "scope": "receipt"
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "BearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "����ɹ�",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRegistrationList"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      },
+      "post": {
+        "operationId": "registerRequest",
+        "summary": "�Ǽ�ԭ����",
+        "tags": [
+          "operations"
+        ],
+        "x-opsd-access": {
+          "level": "read",
+          "mode": "either",
+          "scope": "receipt"
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "����ɹ�",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRegistration"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "504": {
+            "$ref": "#/components/responses/ErrorRequestUnknown"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestRegistrationInput"
+              }
+            }
+          }
+        },
+        "x-opsd-idempotent": true
+      }
+    },
+    "/request-registrations/{request_key}": {
+      "delete": {
+        "operationId": "acknowledgeRequestRegistration",
+        "summary": "ȷ���Ѷ���ԭ����",
+        "tags": [
+          "operations"
+        ],
+        "parameters": [
+          {
+            "name": "request_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "请求成功",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              },
+              "Set-Cookie": {
+                "description": "创建或清除 HttpOnly 管理员会话 Cookie",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "504": {
+            "$ref": "#/components/responses/ErrorRequestUnknown"
+          }
+        },
+        "x-opsd-access": {
+          "level": "manage",
+          "mode": "session"
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ]
       }
     }
   },
@@ -23227,6 +23582,124 @@
             "type": "string"
           }
         }
+      },
+      "RequestRegistrationInput": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "renameNode",
+              "changeNodeSettings",
+              "changeDatabase"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "if_match": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "repeat_operation_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "operation",
+          "target",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "RequestRegistration": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "credential": {
+            "type": "string",
+            "writeOnly": false
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "PendingRegistration": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "renameNode",
+              "changeNodeSettings",
+              "changeDatabase"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "operation",
+          "target",
+          "key",
+          "created_at",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "RequestRegistrationList": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingRegistration"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "items"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {
@@ -23529,6 +24002,29 @@
             "schema": {
               "type": "string"
             }
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "ErrorRequestUnknown": {
+        "description": "未取得上游处理结果",
+        "headers": {
+          "X-Request-ID": {
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Idempotency-Key": {
+            "schema": {
+              "type": "string"
+            },
+            "required": false
           }
         },
         "content": {

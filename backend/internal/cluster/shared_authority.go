@@ -491,8 +491,12 @@ func (n *Node) sharedWriteAllowed(ctx context.Context) error {
 }
 func sharedFault(err error) error {
 	var f *Fault
-	if errors.As(err, &f) {
+	var duplicate *DuplicateRequest
+	if errors.As(err, &f) || errors.As(err, &duplicate) {
 		return err
+	}
+	if errors.Is(err, sharedsql.ErrRequestCredentialExpired) {
+		return fault("precondition_failed", err.Error())
 	}
 	if errors.Is(err, sharedsql.ErrCommitUnknown) {
 		return fault("outcome_unknown", err.Error())

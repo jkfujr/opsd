@@ -74,6 +74,11 @@ export function readTone(read?: ReadStatus): Tone {
   return 'info';
 }
 
+export function readStateAt(read: ReadStatus, maxAge: number, now: number, at = read.data_at): ReadStatus['state'] {
+  if (!['ready', 'reading', 'queued'].includes(read.state) || !at) return read.state;
+  return now - Date.parse(at) > maxAge ? 'stale' : read.state;
+}
+
 export const readLabel: Record<ReadStatus['state'], string> = {
   queued: '排队读取', reading: '读取中', ready: '最新', stale: '数据过期', timeout: '读取超时', error: '读取失败', offline: '节点离线',
 };

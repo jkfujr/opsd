@@ -28,6 +28,7 @@ func (n *Node) sharedRecipients(ctx context.Context) ([]string, error) {
 	}
 	return []string{key.Recipient().String()}, nil
 }
+
 // createSharedWorkflow 在共享事务内受理数据库变更。
 //
 // origin 是**已认证来源**：回执键按来源归属，资源键用来在同一事务内判重。
@@ -38,6 +39,13 @@ func (n *Node) createSharedWorkflow(ctx context.Context, r Request, origin strin
 	}
 	if err := validateDatabaseSubmission(input); err != nil {
 		return Operation{}, err
+	}
+	claim := requestClaimFrom(ctx)
+	if claim.Key != "" {
+		if claim.Actor != r.Actor || claim.Key != r.Key || claim.Digest != r.InputDigest || claim.Target != input.Cluster.ID {
+			return Operation{}, fault("forbidden", "原请求凭证与操作不匹配")
+		}
+		origin = claim.Origin
 	}
 	s, err := n.sharedStore(ctx)
 	if err != nil {
@@ -96,6 +104,13 @@ func (n *Node) createSharedWorkflow(ctx context.Context, r Request, origin strin
 		} else if hit {
 			return op, nil
 		}
+		if claim.Key != "" {
+			if prior, e := s.RequestIntent(ctx, claim.Actor, claim.Intent); e == nil && string(prior.Result) != claim.Key {
+				var op Operation
+				op.ID = prior.ResourceID
+				return Operation{}, &DuplicateRequest{Operation: op}
+			}
+		}
 		return Operation{}, fault("conflict", "该数据库已有未结束的操作")
 	}
 	if input.Change.Kind == "create_database" {
@@ -135,7 +150,7 @@ func (n *Node) createSharedWorkflow(ctx context.Context, r Request, origin strin
 	if err != nil {
 		return Operation{}, err
 	}
-	id := stepID(n.ID, "shared-workflow/"+actor+"/"+key)
+	id := stepID(origin, "shared-workflow/"+actor+"/"+key)
 	flow, err := n.buildDatabaseWorkflow(ctx, id, input)
 	if err != nil {
 		return Operation{}, err
@@ -158,6 +173,11 @@ func (n *Node) createSharedWorkflow(ctx context.Context, r Request, origin strin
 			return json.Unmarshal(receipt.Result, &op)
 		} else if e != sql.ErrNoRows {
 			return e
+		}
+		if claim.Key != "" {
+			if e := claim.claimIntent(ctx, t, op.ID); e != nil {
+				return e
+			}
 		}
 		current, e := t.Object(ctx, "database", input.Cluster.ID)
 		creating := input.Change.Deployment != nil && input.Cluster.Revision == 0

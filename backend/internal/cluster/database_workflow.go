@@ -114,6 +114,10 @@ func validateDatabaseSubmission(input DatabaseSubmission) error {
 	return nil
 }
 func (n *Node) SubmitDatabaseChange(ctx context.Context, change DatabaseChange, actor, key string, fingerprint ...string) (Operation, error) {
+	claim := requestClaimFrom(ctx)
+	if claim.Key != "" && (claim.Key != key || claim.Actor != actor || claim.Target != change.Cluster || !n.sharedActive()) {
+		return Operation{}, fault("dependency_unavailable", "受保护数据库写入暂不可用")
+	}
 	c, e := n.DatabaseCluster(ctx, change.Cluster)
 	if e != nil {
 		return Operation{}, e
@@ -124,7 +128,9 @@ func (n *Node) SubmitDatabaseChange(ctx context.Context, change DatabaseChange, 
 	}
 	if digest != "" {
 		target := c.Coordinator
-		if n.sharedActive() {
+		if claim.Key != "" {
+			target = claim.Target
+		} else if n.sharedActive() {
 			target = n.ID
 		}
 		prior, e := n.RequestReceipt(ctx, target, requeststate.Write{Actor: actor, Key: key, Digest: digest})

@@ -201,6 +201,16 @@ func (n *Node) apiOperationDecision(ctx context.Context, request operationDecisi
 	return op, e
 }
 func (n *Node) RequestReceipt(ctx context.Context, target string, request requeststate.Write) (RequestReceipt, error) {
+	claim := requestClaimFrom(ctx)
+	if claim.Key != "" {
+		if claim.Actor != request.Actor || claim.Key != request.Key || claim.Target != target {
+			return RequestReceipt{}, fault("forbidden", "原请求凭证归属不匹配")
+		}
+		if !n.sharedActive() {
+			return RequestReceipt{}, sharedFault(sharedsql.ErrUnavailable)
+		}
+		request.Origin, request.Digest = claim.Origin, claim.Digest
+	}
 	// 归属以**已认证来源**为准：本地入口用本节点，远端入口由调度层填入。
 	if request.Origin == "" {
 		request.Origin = n.ID
@@ -223,6 +233,9 @@ func (n *Node) RequestReceipt(ctx context.Context, target string, request reques
 					return out, err
 				}
 				if op.Subject != "" {
+					if claim.Key != "" && (op.Subject != "database" || op.ResourceID != target) {
+						return RequestReceipt{}, fault("forbidden", "原请求结果归属不匹配")
+					}
 					if current, e := n.sharedOperation(ctx, op.ID); e == nil {
 						op = current
 					}
@@ -235,6 +248,9 @@ func (n *Node) RequestReceipt(ctx context.Context, target string, request reques
 			// 这两种都必须原样透出，否则会被误报成"没有记录"。
 			if !errors.Is(err, sql.ErrNoRows) {
 				return RequestReceipt{}, sharedFault(err)
+			}
+			if claim.Key != "" {
+				return RequestReceipt{}, err
 			}
 		}
 	}

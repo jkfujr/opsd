@@ -7,7 +7,7 @@ import { useLive, useMonitoringHistory, useOverview } from '../app/queries';
 import { useSession } from '../app/session';
 import { openDock } from '../app/ops';
 import { bytes, initials, pct, rate, ratio, ago, fullTime } from '../lib/format';
-import { operationTitle, usageTone, readLabel } from '../lib/status';
+import { operationTitle, usageTone, readLabel, readStateAt } from '../lib/status';
 import { useNow } from '../lib/hooks';
 import { Spark } from '../ui/charts';
 import { Badge, Button, Card, Dot, Empty, ErrorNotice, Meter, Notice, SearchInput, Segmented, Skeleton, Ticker, itemVariants, listVariants } from '../ui/kit';
@@ -47,7 +47,7 @@ export function Overview() {
   const diskP = ratio(s?.disk_used, s?.disk_total);
   const urgent = (data?.pending_operations ?? []).filter((o) => o.state === 'awaiting_confirmation' || o.state === 'attention_required');
   const offline = (data?.nodes ?? []).filter((n) => !n.node.revoked_at && !n.node.connected);
-  const cachedCount = data?.nodes.filter(({ node, reading }) => !node.revoked_at && reading.metrics && (!node.connected || reading.read.state !== 'ready')).length ?? 0;
+  const cachedCount = data?.nodes.filter(({ node, reading }) => !node.revoked_at && reading.metrics && (!node.connected || readStateAt(reading.read, 6000, now, reading.metrics.collected_at) !== 'ready')).length ?? 0;
   const greeting = greet(now);
 
   return (
@@ -155,11 +155,11 @@ function NodeCard({ item, now, onOpen }: { item: OverviewNode; now: number; onOp
   const history = useLive(node.id);
   const mem = ratio(m?.memory_used, m?.memory_total);
   const disk = ratio(m?.disk_used, m?.disk_total);
-  const state = reading.read.state;
+  const state = readStateAt(reading.read, 6000, now, m?.collected_at);
   const failed = state === 'timeout' || state === 'error';
   const offline = !node.connected || state === 'offline';
   const cached = m && (offline || state !== 'ready');
-  const problem = failed ? readLabel[state] : offline ? readLabel.offline : state === 'stale' ? '数据未更新' : state !== 'ready' ? readLabel[state] : reading.state === 'partial' ? '部分指标不可用' : undefined;
+  const problem = failed ? readLabel[state] : offline ? readLabel.offline : state !== 'ready' ? readLabel[state] : reading.state === 'partial' ? '部分指标不可用' : undefined;
   const tone = failed ? 'bad' : offline ? 'idle' : problem ? 'warn' : 'ok';
   return (
     <motion.div layout variants={itemVariants} exit={{ opacity: 0, scale: 0.96 }} transition={{ layout: { type: 'spring', stiffness: 400, damping: 36 } }}>

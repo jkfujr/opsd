@@ -113,7 +113,7 @@ export interface paths {
         head?: never;
         /**
          * 修改节点名称
-         * @description 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。
+         * @description 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。 ��������ָ�ʱ���ܱ����������ȵǼ�ԭ����
          */
         patch: operations["renameNode"];
         trace?: never;
@@ -275,7 +275,7 @@ export interface paths {
         head?: never;
         /**
          * changeNodeSettings
-         * @description 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。
+         * @description 使用所属节点 GET 返回的 ETag；更新需 If-Match，已知 ID 的新建使用 If-None-Match: *。 Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 PATCH 省略字段表示保留；数组整体替换；必填字段不能设为 null。 ��������ָ�ʱ���ܱ����������ȵǼ�ԭ����
          */
         patch: operations["changeNodeSettings"];
         trace?: never;
@@ -919,7 +919,7 @@ export interface paths {
         put?: never;
         /**
          * 受理数据库变更
-         * @description Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。
+         * @description Idempotency-Key 作用于稳定调用身份和所属目标；未知结果先查询原请求，禁止自动换键重做。 ��������ָ�ʱ���ܱ����������ȵǼ�ԭ����
          */
         post: operations["changeDatabase"];
         delete?: never;
@@ -1729,6 +1729,41 @@ export interface paths {
         put: operations["saveStoragePoolEC"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/request-registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** �г����˶����� */
+        get: operations["listRequestRegistrations"];
+        put?: never;
+        /** �Ǽ�ԭ���� */
+        post: operations["registerRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/request-registrations/{request_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** ȷ���Ѷ���ԭ���� */
+        delete: operations["acknowledgeRequestRegistration"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4127,6 +4162,38 @@ export interface components {
             operation_id: string;
             error?: string;
         };
+        RequestRegistrationInput: {
+            /** @enum {string} */
+            operation: "renameNode" | "changeNodeSettings" | "changeDatabase";
+            target: string;
+            if_match?: string;
+            body: {
+                [key: string]: unknown;
+            };
+            repeat_operation_id?: string;
+            reason?: string;
+            password?: string;
+        };
+        RequestRegistration: {
+            enabled: boolean;
+            credential?: string;
+            /** Format: date-time */
+            expires_at?: string;
+        };
+        PendingRegistration: {
+            /** @enum {string} */
+            operation: "renameNode" | "changeNodeSettings" | "changeDatabase";
+            target: string;
+            key: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        RequestRegistrationList: {
+            enabled: boolean;
+            items: components["schemas"]["PendingRegistration"][];
+        };
     };
     responses: {
         /** @description 请求语法无效 */
@@ -4297,6 +4364,17 @@ export interface components {
         Error507: {
             headers: {
                 "X-Request-ID"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 未取得上游处理结果 */
+        ErrorRequestUnknown: {
+            headers: {
+                "X-Request-ID"?: string;
+                "Idempotency-Key"?: string;
                 [name: string]: unknown;
             };
             content: {
@@ -4636,6 +4714,7 @@ export interface operations {
                 "X-CSRF-Token"?: string;
                 "Idempotency-Key": string;
                 "If-Match": string;
+                "Idempotency-Credential"?: string;
             };
             path: {
                 node_id: string;
@@ -4674,7 +4753,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             500: components["responses"]["Error500"];
             503: components["responses"]["Error503"];
-            504: components["responses"]["Error504"];
+            504: components["responses"]["ErrorRequestUnknown"];
         };
     };
     getNodeStatus: {
@@ -5175,6 +5254,7 @@ export interface operations {
                 "X-CSRF-Token"?: string;
                 "Idempotency-Key": string;
                 "If-Match": string;
+                "Idempotency-Credential"?: string;
             };
             path: {
                 node_id: string;
@@ -5213,7 +5293,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             500: components["responses"]["Error500"];
             503: components["responses"]["Error503"];
-            504: components["responses"]["Error504"];
+            504: components["responses"]["ErrorRequestUnknown"];
         };
     };
     getNodeAccount: {
@@ -6117,8 +6197,11 @@ export interface operations {
         parameters: {
             query: {
                 node_id: string;
+                recovery?: boolean;
             };
-            header?: never;
+            header?: {
+                "Idempotency-Credential"?: string;
+            };
             path: {
                 request_key: string;
             };
@@ -6151,7 +6234,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             500: components["responses"]["Error500"];
             503: components["responses"]["Error503"];
-            504: components["responses"]["Error504"];
+            504: components["responses"]["ErrorRequestUnknown"];
         };
     };
     getMonitoringCurrent: {
@@ -7081,6 +7164,7 @@ export interface operations {
             header: {
                 "X-CSRF-Token"?: string;
                 "Idempotency-Key": string;
+                "Idempotency-Credential"?: string;
             };
             path: {
                 id: string;
@@ -7119,7 +7203,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             500: components["responses"]["Error500"];
             503: components["responses"]["Error503"];
-            504: components["responses"]["Error504"];
+            504: components["responses"]["ErrorRequestUnknown"];
         };
     };
     getDatabaseBackups: {
@@ -9417,6 +9501,128 @@ export interface operations {
             503: components["responses"]["Error503"];
             504: components["responses"]["Error504"];
             507: components["responses"]["Error507"];
+        };
+    };
+    listRequestRegistrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ����ɹ� */
+            200: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestRegistrationList"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            406: components["responses"]["Error406"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            504: components["responses"]["Error504"];
+        };
+    };
+    registerRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token"?: string;
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestRegistrationInput"];
+            };
+        };
+        responses: {
+            /** @description ����ɹ� */
+            200: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestRegistration"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            406: components["responses"]["Error406"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            504: components["responses"]["ErrorRequestUnknown"];
+        };
+    };
+    acknowledgeRequestRegistration: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-CSRF-Token"?: string;
+            };
+            path: {
+                request_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 请求成功 */
+            204: {
+                headers: {
+                    "X-Request-ID": string;
+                    /** @description 创建或清除 HttpOnly 管理员会话 Cookie */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            406: components["responses"]["Error406"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            504: components["responses"]["ErrorRequestUnknown"];
         };
     };
 }

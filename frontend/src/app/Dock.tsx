@@ -178,15 +178,17 @@ function Countdown({ op }: { op: Operation }) {
 }
 
 function RequestCard({ request }: { request: PendingRequest }) {
+  const now = useNow(5000);
+  const expired = request.expiresAt && Date.parse(request.expiresAt) <= now;
   return (
     <motion.article className="op-card" data-urgent="true" {...cardMotion}>
       <div className="op-top">
         <CircleHelp width={18} height={18} style={{ color: 'var(--warn)', flex: 'none' }} />
         <div className="op-title">
           <strong>{request.label}</strong>
-          <span>结果未知 · {ago(new Date(request.at).toISOString())}</span>
+          <span>{request.blocked ? '无核对权限' : expired ? '凭证已过期 · 可查询' : '结果未知'} · {ago(new Date(request.at).toISOString(), now)}</span>
         </div>
-        <IconButton size="sm" label="不再追踪" onClick={async () => { if (await confirm({ title: '不再追踪此请求？', body: '原请求可能已被受理。停止追踪后将无法从这里核对结果。', confirmLabel: '停止追踪' })) forgetRequest(request.key); }}><X /></IconButton>
+        {!request.recovery && <IconButton size="sm" label="不再追踪" onClick={async () => { if (await confirm({ title: '不再追踪此请求？', body: '原请求可能已被受理。', confirmLabel: '停止追踪' })) forgetRequest(request.key); }}><X /></IconButton>}
       </div>
       {request.message && <div className="muted" style={{ fontSize: 12.5 }}>{request.message}</div>}
       <div className="op-actions">

@@ -289,6 +289,20 @@ Accept 为 `application/openmetrics-text` 时返回 OpenMetrics，否则为 Prom
 
 具备本机监控读取权限的令牌可读取 `opsd_shared_sql_` 指标。阶段直方图区分获取连接、建连、SQL 和提交，获取连接阶段包含同步建连。建连指标也包括连接池后台建立的连接。请求计数、每秒到达量峰值和在途峰值用于回放负载。本机日志逐条记录超时阶段、待获取连接数、池占用和剩余时限。
 
+## 原请求登记与恢复
+
+入口配置 `stage2_request_recovery` 默认关闭。启用的入口经 `CREDENTIALS_DIRECTORY` 读取 `opsd-stage2-encryption` 和 `opsd-stage2-digest`，每个文件使用独立的 32 字节十六进制密钥。参与同一受理域的入口分别读取同一组逻辑密钥。共享 schema 继续使用版本 2。启用 2b 的操作只走支持登记的入口，旧版目标节点继续使用原有目标队列。
+
+- 节点改名、节点配置修改和 `create_database` 在原写请求前调用 `POST /request-registrations`。使用原 `Idempotency-Key`，正文提交 `operation`、`target`、原 `body` 和原 `if_match`（如有）。返回 `enabled` 和写有效期。会话请求以 CSRF 校验，凭证由服务端保管。API Bearer 收到 `credential`，实际提交及备用读回须提供 `Idempotency-Credential`。
+- 实际写请求地址和 `202 Operation` 响应沿用原契约。首次登记后写有效期为 24 小时。同一键、不同参数返回 `409 conflict`，同意图换键被拦截时返回 `409 duplicate_intent`，附可核对的原 ID。结果未知时继续查原请求，临时 404 仍保留待核对状态。
+- 使用 `GET /requests/{request_key}?node_id=<原目标>&recovery=true` 读回，数据库变更的原目标是数据库集群 ID。过期后仍可按原主体与当前目标权限查询。Bearer 的跨入口读回要求令牌签发节点可达。浏览器管理员会话按节点独立归属，同一入口重登可恢复，按已知操作 ID 查询走原授权。
+- `GET /request-registrations` 返回经认证主体的待核对项，不返回原凭证。确认已收到原操作的管理员会话可通过 `DELETE /request-registrations/{request_key}` 将该项移出待核对列表，原键回执和原操作仍可查询。
+- 节点改名和配置变更的合法重复通过登记提交 `repeat_operation_id`、`reason` 和管理员会话的再次认证密码。确认绑定当前入口、会话、目标、参数和新键，60 秒内可消费一次。原操作须已成功，提交仍校验目标版本。
+
+内部记录的来源分别为 `@opsd-2b-registration`、`@opsd-2b-intent` 和 `@opsd-2b-repeat`。外部请求来源由已认证成员公钥导出为 32 位十六进制值。dev.3 回执查询只匹配这个真实来源，迁移回退只查空来源，两个条件均不会命中内部记录。
+
+内部登记暂无按龄删除。每次新登记增加一行，每个不同的已认领意图最多再增加一行，重试不会重复扩行。未消费的二次确认每个主体和意图最多保留一行，下次签发时替换。以每天 100 次新登记和 100 个不同意图估算，约 200 行、0.15–0.25 MiB／天，180 天约 3.6 万行、27–45 MiB。该估算包括内部索引余量，实际空间由键长度、密文、页填充和业务量决定。内部记录达到 10 万行或约 100 MiB 时复核容量，优先归档已核对且过期的登记，保留未决意图与原回执。
+
 ## v1 迁移
 
 v1 路由已移除，返回 JSON 404。客户端同时升级路径、请求媒体类型、版本条件和结果处理：

@@ -151,7 +151,18 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request, target, kind str
 	if state := apiRequestOf(r.Context()); state != nil {
 		expected = state.expected
 	}
-	op, e := s.node.Submit(r.Context(), target, cluster.Request{ExpectedRevision: expected, InputDigest: requestFingerprint(r), Actor: actor(r), ID: id, Kind: kind, Payload: b, Key: key})
+	subject, digest := cluster.Stage2WriteIdentity(r.Context(), actor(r), requestFingerprint(r))
+	input := cluster.Request{ExpectedRevision: expected, InputDigest: digest, Actor: subject, ID: id, Kind: kind, Payload: b, Key: key}
+	var op cluster.Operation
+	if s.recovery != nil {
+		op, e = s.recovery.SubmitNode(r.Context(), target, input)
+		if e != nil {
+			s.stage2Error(w, r, e)
+			return
+		}
+	} else {
+		op, e = s.node.Submit(r.Context(), target, input)
+	}
 	if e == nil {
 		w.Header().Set("Location", httpapi.APIBasePath+"/operations/"+op.ID)
 	}

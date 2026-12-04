@@ -284,6 +284,18 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, route httpapi.
 		s.validationProblem(w, r, e)
 		return
 	}
+	if stage2Target(r, route.OperationID) != "" {
+		if s.recovery != nil {
+			checked, stop := s.stage2Write(w, r, route.OperationID)
+			if stop {
+				return
+			}
+			r = checked
+		} else if r.Header.Get("Idempotency-Credential") != "" {
+			s.fail(w, r, 503, "dependency_unavailable", "此入口未启用请求恢复")
+			return
+		}
+	}
 	if state.body != nil {
 		r.Body = io.NopCloser(bytes.NewReader(state.body))
 	}

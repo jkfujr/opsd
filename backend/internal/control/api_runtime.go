@@ -103,7 +103,7 @@ func strictResponse[T any](w *apiResponse) (T, error) {
 	return value, err
 }
 func fillResponseHeaders(v reflect.Value, h http.Header) {
-	names := map[string]string{"XRequestID": "X-Request-ID", "WWWAuthenticate": "WWW-Authenticate", "RetryAfter": "Retry-After", "ETag": "ETag", "Etag": "ETag", "SetCookie": "Set-Cookie"}
+	names := map[string]string{"XRequestID": "X-Request-ID", "WWWAuthenticate": "WWW-Authenticate", "RetryAfter": "Retry-After", "ETag": "ETag", "Etag": "ETag", "SetCookie": "Set-Cookie", "IdempotencyKey": "Idempotency-Key"}
 	for i := 0; i < v.NumField(); i++ {
 		field := v.Field(i)
 		name := v.Type().Field(i).Name
