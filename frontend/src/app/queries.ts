@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-qu
 import { ApiError, enc, get, getVersioned, readAll } from '../api/http';
 import type {
   ContainerList, ComposeProjectList, FirewallConfiguration, ManagedDatabaseList, ManagedDatabaseStatus, ManagedFirewallState, MonitoringArchiveStatusList, Schemas,
-  NodeAccount, NodeConfig, NodeList, NodeStatus, Overview, PeerTrustPolicy, PeerTrustStatus, PublicAddresses, ScheduledTaskList, SessionList, Account,
+  MonitoringCurrent, MonitoringReading, NodeAccount, NodeConfig, NodeList, NodeStatus, Overview, PeerTrustPolicy, PeerTrustStatus, PublicAddresses, ScheduledTaskList, SessionList, Account,
   APIIdentity, APITokenList, EnrollmentTokenList, StorageTargetList, Operation, OperationList, NodeInfo, SharedStorageOverview, ThemeList,
 } from '../api/types';
 import { createStore, useStore } from '../lib/store';
@@ -13,7 +13,7 @@ const SIZE = 48;
 export interface LivePoint { t: number; cpu?: number; mem?: number; disk?: number; rx?: number; tx?: number }
 export const live = createStore<Record<string, LivePoint[]>>({});
 
-function record(overview: Overview) {
+function record(readings: Pick<MonitoringReading, 'node_id' | 'read' | 'metrics'>[], overview?: Overview) {
   live.set((prev) => {
     const next = { ...prev };
     const push = (key: string, p: LivePoint) => {
@@ -23,14 +23,14 @@ function record(overview: Overview) {
       return true;
     };
     let hasNewSample = false;
-    for (const { node, reading } of overview.nodes) {
-      if (!node.connected || reading.read.state !== 'ready' || !reading.metrics) continue;
-      const at = Date.parse(reading.metrics.collected_at);
+    for (const { node_id, read, metrics } of readings) {
+      if (read.state !== 'ready' || !metrics) continue;
+      const at = Date.parse(metrics.collected_at);
       if (!Number.isFinite(at)) continue;
-      if (push(node.id, point(at, reading.metrics))) hasNewSample = true;
+      if (push(node_id, point(at, metrics))) hasNewSample = true;
     }
-    if (hasNewSample) push('__cluster', point(Date.parse(overview.updated_at) || Date.now(), overview.summary.metrics));
-    return next;
+    if (hasNewSample && overview) push('__cluster', point(Date.parse(overview.updated_at) || Date.now(), overview.summary.metrics));
+    return hasNewSample ? next : prev;
   });
 }
 function point(t: number, m: Overview['summary']['metrics']): LivePoint {
@@ -54,10 +54,29 @@ export function useOverview() {
   const interval = usePoll(3000);
   return useQuery({
     queryKey: ['overview'],
-    queryFn: async ({ signal }) => { const v = await get<Overview>('/overview', { signal }); record(v); return v; },
+    queryFn: async ({ signal }) => {
+      const overview = await get<Overview>('/overview', { signal });
+      record(overview.nodes.filter(({ node }) => node.connected).map(({ reading }) => reading), overview);
+      return overview;
+    },
     refetchInterval: interval,
     staleTime: 2000,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useNodeMonitoring(id: string) {
+  return useQuery({
+    queryKey: ['monitoring', 'current', id],
+    queryFn: async ({ signal }) => {
+      const current = await get<MonitoringCurrent>('/monitoring/current', { signal, query: { node_id: id } });
+      const reading = current.items.find((item) => item.node_id === id) ?? null;
+      if (reading) record([reading]);
+      return reading;
+    },
+    enabled: !!id,
+    refetchInterval: usePoll(3000),
+    staleTime: 2000,
   });
 }
 

@@ -4,8 +4,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowDown, ArrowUp, Boxes, Eye, Globe, KeyRound, RefreshCw, Save, ShieldCheck, ShieldOff, SquareTerminal, Pencil } from 'lucide-react';
 import { ApiError, call, callProtected, enc, errorText, get, type RepeatConfirmation } from '../api/http';
-import type { NodeAccount, NodeConfig, NodeInfo, NodePassword, Operation, PublicAddresses, PublicAddress } from '../api/types';
-import { useLive, useNode, useNodeAccount, useNodeConfig, useNodeStatus, useOverview, usePublicAddresses } from '../app/queries';
+import type { Metrics, NodeAccount, NodeConfig, NodeInfo, NodePassword, Operation, PublicAddresses, PublicAddress } from '../api/types';
+import { useLive, useNode, useNodeAccount, useNodeConfig, useNodeMonitoring, useNodeStatus, usePublicAddresses } from '../app/queries';
 import { useCommand } from '../app/commands';
 import { confirm } from '../app/confirm';
 import { invalidateResource } from '../app/query';
@@ -24,8 +24,7 @@ export function NodeDetail() {
   const tab = (rawTab === 'configuration' ? 'config' : (rawTab as Tab)) || 'overview';
   const status = useNodeStatus(id);
   const info = useNode(id);
-  const overview = useOverview();
-  const reading = overview.data?.nodes.find((n) => n.node.id === id)?.reading;
+  const monitoring = useNodeMonitoring(id);
   const node = status.data;
   const name = node?.name ?? info.data?.value.name ?? '节点';
   const [renaming, setRenaming] = useState(false);
@@ -59,7 +58,7 @@ export function NodeDetail() {
       {status.isError && <ErrorNotice error={status.error} retry={() => void status.refetch()} />}
       {node?.write_blocked_reason && <Notice tone="warn" title="节点当前只读">{node.write_blocked_reason}</Notice>}
 
-      <Gauges id={id} reading={reading} />
+      <Gauges id={id} metrics={monitoring.data?.metrics} />
 
       <Tabs value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} options={[
         { value: 'overview', label: '概况' },
@@ -81,8 +80,7 @@ export function NodeDetail() {
   );
 }
 
-function Gauges({ id, reading }: { id: string; reading?: { metrics?: NodeConfigMetrics } }) {
-  const m = reading?.metrics;
+function Gauges({ id, metrics: m }: { id: string; metrics?: Metrics }) {
   const history = useLive(id);
   const mem = ratio(m?.memory_used, m?.memory_total);
   const disk = ratio(m?.disk_used, m?.disk_total);
@@ -115,8 +113,6 @@ function Gauges({ id, reading }: { id: string; reading?: { metrics?: NodeConfigM
     </div>
   );
 }
-type NodeConfigMetrics = { cpu_usage?: number; cpu_cores: number; memory_used?: number; memory_total?: number; disk_used?: number; disk_total?: number; network_rx?: number; network_tx?: number };
-
 function OverviewTab({ id }: { id: string }) {
   const status = useNodeStatus(id);
   const info = useNode(id);

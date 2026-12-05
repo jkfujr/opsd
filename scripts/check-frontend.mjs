@@ -60,6 +60,42 @@ try {
     record(`route ${path}`, response?.status() === 200 && marker.test(await page.locator('body').innerText()), `status=${response?.status()}`);
   }
 
+  const node = await page.evaluate(async () => (await (await fetch('/api/v2/nodes')).json()).items[0]);
+  assert(node?.id, '隔离验收节点不存在');
+  const detail = await context.newPage();
+  const monitored = [];
+  let overviewRequests = 0;
+  detail.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v2/overview') overviewRequests++;
+  });
+  try {
+    // 验收服务可能运行在不提供资源采集的平台上，保留真实接口请求并补入曲线样本。
+    await detail.route(/\/api\/v2\/monitoring\/current\?/, async (route) => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const current = await response.json();
+      const collected_at = new Date().toISOString();
+      current.items = current.items.map((item) => ({
+        ...item,
+        read: { state: 'ready', data_at: collected_at },
+        metrics: { collected_at, cpu_cores: 2, cpu_usage: 25, errors: [] },
+      }));
+      return route.fulfill({ response, json: current });
+    });
+    const secondPoll = detail.waitForResponse((response) => {
+      const url = new URL(response.url());
+      if (url.pathname !== '/api/v2/monitoring/current' || !response.ok()) return false;
+      monitored.push(url.searchParams.get('node_id'));
+      return monitored.length === 2;
+    }, { timeout: 15000 });
+    await Promise.all([detail.goto(base + '/nodes/' + encodeURIComponent(node.id)), secondPoll]);
+    await detail.getByText('实时负载', { exact: true }).waitFor();
+    await detail.getByText('等待采样…', { exact: true }).waitFor({ state: 'hidden' });
+    record('节点详情只轮询当前节点并绘制实时负载', overviewRequests === 0 && monitored.every((id) => id === node.id));
+  } finally {
+    await detail.close();
+  }
+
   // 旧地址由前端带查询与锚点重定向,服务端白名单必须放行,否则硬刷新直接 404。
   // 只比路径会漏掉"参数被丢弃"的回归,因此逐项校验转发后的实际约定:
   // - /tasks、/operations 原样保留查询参数;
