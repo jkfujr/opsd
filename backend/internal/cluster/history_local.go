@@ -17,6 +17,7 @@ import (
 )
 
 const localHistoryVersion = 1
+const localHistoryInitTimeout = time.Minute
 
 type localHistoryState struct {
 	path, source string
@@ -27,6 +28,7 @@ type localHistoryState struct {
 	store        *storage.LocalHistory
 	since        time.Time
 	state, issue string
+	sampleStale  bool
 }
 
 func (h *localHistoryState) allowSampling() {
@@ -161,11 +163,13 @@ func (n *Node) saveHistorySample(ctx context.Context, m protocol.Metrics, interv
 func (n *Node) localHistoryLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	started := n.Now()
+	var sampleIssue string
 	var nextPrune time.Time
 	for {
 		h, _, _, _ := n.history.snapshot()
 		if h == nil {
-			ctx, cancel := context.WithTimeout(n.ctx, time.Minute)
+			ctx, cancel := context.WithTimeout(n.ctx, localHistoryInitTimeout)
 			if err := n.initializeLocalHistory(ctx); err != nil && ctx.Err() != context.Canceled {
 				n.history.mu.Lock()
 				n.history.state, n.history.issue = "fallback", err.Error()
@@ -173,6 +177,20 @@ func (n *Node) localHistoryLoop() {
 			}
 			cancel()
 			h, _, _, _ = n.history.snapshot()
+		}
+		ctx, cancel := context.WithTimeout(n.ctx, 2*time.Second)
+		stale, issue := n.localHistorySampleIssue(ctx, h, started, n.Now())
+		cancel()
+		n.history.mu.Lock()
+		n.history.sampleStale = stale
+		n.history.mu.Unlock()
+		if n.Log != nil && n.ctx.Err() == nil && issue != sampleIssue {
+			if issue == "" {
+				n.Log("本机监控历史采样已恢复")
+			} else {
+				n.Log("本机监控历史采样告警：%s", issue)
+			}
+			sampleIssue = issue
 		}
 		if h != nil {
 			ctx, cancel := context.WithTimeout(n.ctx, 45*time.Second)
@@ -194,6 +212,34 @@ func (n *Node) localHistoryLoop() {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (n *Node) localHistorySampleIssue(ctx context.Context, h *storage.LocalHistory, started, now time.Time) (stale bool, issue string) {
+	config, err := n.Config(ctx)
+	if err != nil {
+		return false, fmt.Sprintf("读取采样间隔失败：%v", err)
+	}
+	var last sql.NullInt64
+	if h == nil {
+		last, err = storage.LegacyHistoryLatest(ctx, n.DB, now.Unix()+1)
+	} else {
+		last, err = h.Latest(ctx)
+	}
+	if err != nil {
+		return false, fmt.Sprintf("读取最后写入的样本失败：%v", err)
+	}
+	maxAge := 2 * time.Duration(config.IntervalMinutes) * time.Minute
+	if !last.Valid {
+		if now.Sub(started) >= maxAge {
+			return true, "两个采样间隔内未写入样本"
+		}
+		return false, ""
+	}
+	at := time.Unix(last.Int64, 0).UTC()
+	if now.Sub(at) >= maxAge {
+		return true, fmt.Sprintf("样本已过期，最后样本时间 %s", at.Format(time.RFC3339))
+	}
+	return false, ""
 }
 
 func historyBounds(q HistoryQuery) (int64, int64) {

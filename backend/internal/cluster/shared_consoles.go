@@ -37,6 +37,25 @@ func (n *Node) SharedConsoles(ctx context.Context) SharedConsoles {
 	return value
 }
 
+func (n *Node) syncSharedConsoles(ctx context.Context, state *SharedLocal) error {
+	cache := &n.sharedMaintenance
+	if n.Now().Before(cache.consolesUntil) {
+		return nil
+	}
+	consoles := n.SharedConsoles(ctx)
+	if consoles.Cached {
+		return nil
+	}
+	if consoles != state.Consoles {
+		state.Consoles = consoles
+		if err := n.saveSharedLocal(ctx, *state); err != nil {
+			return err
+		}
+	}
+	cache.consolesUntil = n.Now().Add(sharedMaintenanceTTL)
+	return nil
+}
+
 func (n *Node) SaveSharedConsoles(ctx context.Context, input SharedConsoles) (SharedConsoles, error) {
 	store, err := n.sharedStore(ctx)
 	if err != nil {

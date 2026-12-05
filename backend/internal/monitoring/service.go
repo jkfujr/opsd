@@ -15,13 +15,14 @@ type Target struct {
 	Connected, Supported bool
 }
 type Reading struct {
-	Read          protocol.ReadStatus `json:"read"`
-	NodeID        string              `json:"node_id"`
-	State         string              `json:"state"`
-	Metrics       *protocol.Metrics   `json:"metrics,omitempty"`
-	Error         string              `json:"error,omitempty"`
-	Firewall      string              `json:"firewall"`
-	FirewallError string              `json:"firewall_error,omitempty"`
+	Read               protocol.ReadStatus `json:"read"`
+	NodeID             string              `json:"node_id"`
+	State              string              `json:"state"`
+	Metrics            *protocol.Metrics   `json:"metrics,omitempty"`
+	Error              string              `json:"error,omitempty"`
+	Firewall           string              `json:"firewall"`
+	FirewallError      string              `json:"firewall_error,omitempty"`
+	HistorySampleStale bool                `json:"-"`
 }
 type Coverage struct {
 	CPU     int `json:"cpu"`

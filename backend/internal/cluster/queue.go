@@ -246,10 +246,10 @@ func (n *Node) dispatch(ctx context.Context, origin, method string, body json.Ra
 			query.Origin = origin
 		}
 		pending, e := n.localOperations(ctx, query)
-		return struct {
-			protocol.MonitoringResult
-			Pending []Operation `json:"pending_operations"`
-		}{v, pending.Items}, e
+		n.history.mu.Lock()
+		stale := n.history.sampleStale
+		n.history.mu.Unlock()
+		return metricsRead{MonitoringResult: v, Pending: pending.Items, SampleStale: stale}, e
 	case "history":
 		var q HistoryQuery
 		if e := json.Unmarshal(body, &q); e != nil {
@@ -1695,6 +1695,7 @@ type ListQuery struct {
 	Limit     int                          `json:"limit"`
 }
 type OperationList struct {
+	archived      map[string]Record
 	NextPositions map[string]OperationPosition `json:"next_positions,omitempty"`
 	Items         []Operation                  `json:"items"`
 	Next          *OperationPosition           `json:"next,omitempty"`
@@ -1807,105 +1808,163 @@ func (n *Node) localOperations(ctx context.Context, q ListQuery) (OperationList,
 }
 func (n *Node) ListOperations(ctx context.Context, target string, q ListQuery) (OperationList, error) {
 	if target != "" {
-		if q.Authorization != nil {
-			m, e := n.Member(ctx, target)
-			if e != nil {
-				return OperationList{}, e
+		shared := n.sharedActive()
+		if q.Authorization != nil || shared {
+			member, err := n.Member(ctx, target)
+			if q.Authorization != nil {
+				if err != nil {
+					return OperationList{}, err
+				}
+				clusters, err := n.DatabaseClusters(ctx)
+				if err != nil {
+					return OperationList{}, err
+				}
+				if !operationTargetAllowed(*q.Authorization, member, clusters) {
+					return OperationList{}, fault("forbidden", "节点超出操作授权范围")
+				}
 			}
-			clusters, e := n.DatabaseClusters(ctx)
-			if e != nil {
-				return OperationList{}, e
-			}
-			if !operationTargetAllowed(*q.Authorization, m, clusters) {
-				return OperationList{}, fault("forbidden", "节点超出操作授权范围")
-			}
-		}
-		if n.sharedActive() {
-			if shared, err := n.archivedSharedOperations(ctx, target, q); err == nil {
-				if target == n.ID {
-					if local, e := n.localOperations(ctx, q); e == nil {
-						shared = mergeOperationLists(local, shared, q.Limit)
+			if shared && err == nil {
+				sources := []operationSource{{member: member, query: q}}
+				if err = n.readSharedOperationPages(ctx, sources); err == nil && sources[0].err == nil {
+					page := n.mergeLocalOperationPage(ctx, sources[0])
+					if err = n.verifyOperationPage(page, member); err == nil {
+						return page, nil
 					}
 				}
-				return shared, nil
 			}
 		}
-		var out OperationList
-		e := n.Call(ctx, target, "operation.list", q, &out)
-		if e != nil && target != n.ID && q.Authorization == nil {
-			return n.archivedOperations(ctx, target, q)
-		}
-		return out, e
+		return n.operationPageFromPeer(ctx, target, q, true)
 	}
-	d, e := n.Directory(ctx)
-	out := OperationList{Items: []Operation{}, Unavailable: []string{}}
-	if e != nil {
-		return out, e
+
+	d, err := n.Directory(ctx)
+	if err != nil {
+		return OperationList{Items: []Operation{}, Unavailable: []string{}}, err
 	}
 	if q.Limit < 1 || q.Limit > 100 {
 		q.Limit = 50
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	slots := make(chan struct{}, 8)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	more := false
 	revoked := map[string]bool{}
 	for _, r := range d.Revocations {
 		revoked[r.ID] = true
 	}
-	for _, m := range d.Members {
-		if revoked[m.ID] {
+	var sources []operationSource
+	for _, member := range d.Members {
+		if revoked[member.ID] || q.Authorization != nil && !operationTargetAllowed(*q.Authorization, member, d.Databases) {
 			continue
 		}
-		if q.Authorization != nil && !operationTargetAllowed(*q.Authorization, m, d.Databases) {
+		local := q
+		if position, ok := q.Positions[member.ID]; ok {
+			local.Before = &position
+		}
+		local.Positions = nil
+		sources = append(sources, operationSource{member: member, query: local})
+	}
+	var missing []int
+	if n.sharedActive() && n.readSharedOperationPages(ctx, sources) == nil {
+		for i := range sources {
+			if sources[i].err != nil {
+				missing = append(missing, i)
+			} else {
+				sources[i].page = n.mergeLocalOperationPage(ctx, sources[i])
+			}
+		}
+	} else {
+		for i := range sources {
+			missing = append(missing, i)
+		}
+	}
+	n.readOperationPeerPages(ctx, sources, missing, true)
+
+	for {
+		out, invalid := n.mergeOperationPage(sources, q)
+		if len(invalid) != 0 {
+			n.readOperationPeerPages(ctx, sources, invalid, false)
 			continue
 		}
+		if len(out.Items) == 0 && len(out.Unavailable) > 0 {
+			return out, fault("dependency_unavailable", "操作所属节点暂不可用")
+		}
+		return out, nil
+	}
+}
+
+func (n *Node) mergeLocalOperationPage(ctx context.Context, source operationSource) OperationList {
+	if source.member.ID == n.ID {
+		if local, err := n.localOperations(ctx, source.query); err == nil {
+			return mergeOperationLists(local, source.page, source.query.Limit)
+		}
+	}
+	return source.page
+}
+
+func (n *Node) operationPageFromPeer(ctx context.Context, target string, q ListQuery, allowArchive bool) (OperationList, error) {
+	var out OperationList
+	err := n.Call(ctx, target, "operation.list", q, &out)
+	if err != nil && target != n.ID && q.Authorization == nil && allowArchive {
+		return n.archivedOperations(ctx, target, q)
+	}
+	return out, err
+}
+
+func (n *Node) readOperationPeerPages(ctx context.Context, sources []operationSource, indexes []int, allowArchive bool) {
+	slots := make(chan struct{}, 8)
+	var workers sync.WaitGroup
+	for _, index := range indexes {
+		source := &sources[index]
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
-			mu.Lock()
-			out.Unavailable = append(out.Unavailable, m.ID)
-			mu.Unlock()
+			source.page, source.err = OperationList{}, ctx.Err()
 			continue
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		workers.Go(func() {
 			defer func() { <-slots }()
-			local := q
-			if position, ok := q.Positions[m.ID]; ok {
-				local.Before = &position
-			}
-			local.Positions = nil
-			list, err := n.ListOperations(ctx, m.ID, local)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				out.Unavailable = append(out.Unavailable, m.ID)
-				return
-			}
-			if list.Next != nil {
-				more = true
-			}
-			out.Items = append(out.Items, list.Items...)
-			sort.Slice(out.Items, func(i, j int) bool {
-				a, b := out.Items[i], out.Items[j]
-				return operationBefore(a, b)
-			})
-			if len(out.Items) > q.Limit {
-				more = true
-				out.Items = out.Items[:q.Limit]
-			}
-		}()
+			source.page, source.err = n.operationPageFromPeer(ctx, source.member.ID, source.query, allowArchive)
+		})
 	}
-	wg.Wait()
-	if len(out.Items) == 0 && len(out.Unavailable) > 0 {
-		return out, fault("dependency_unavailable", "操作所属节点暂不可用")
+	workers.Wait()
+}
+
+func (n *Node) mergeOperationPage(sources []operationSource, q ListQuery) (OperationList, []int) {
+	type candidate struct {
+		op     Operation
+		source int
+	}
+	var candidates []candidate
+	out := OperationList{Items: []Operation{}, Unavailable: []string{}}
+	more := false
+	for i, source := range sources {
+		if source.err != nil {
+			out.Unavailable = append(out.Unavailable, source.member.ID)
+			continue
+		}
+		more = more || source.page.Next != nil
+		for _, op := range source.page.Items {
+			candidates = append(candidates, candidate{op, i})
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool { return operationBefore(candidates[i].op, candidates[j].op) })
+	if len(candidates) > q.Limit {
+		candidates = candidates[:q.Limit]
+		more = true
+	}
+	var invalid []int
+	for _, candidate := range candidates {
+		source := &sources[candidate.source]
+		if source.err != nil {
+			continue
+		}
+		if err := n.verifyArchivedOperation(source.page, source.member, candidate.op.ID); err != nil {
+			source.err = err
+			invalid = append(invalid, candidate.source)
+			continue
+		}
+		out.Items = append(out.Items, candidate.op)
 	}
 	if more || len(out.Unavailable) > 0 {
-		out.NextPositions = map[string]OperationPosition{}
+		out.NextPositions = make(map[string]OperationPosition, len(q.Positions))
 		for id, cursor := range q.Positions {
 			out.NextPositions[id] = cursor
 		}
@@ -1913,7 +1972,7 @@ func (n *Node) ListOperations(ctx context.Context, target string, q ListQuery) (
 			out.NextPositions[op.NodeID] = OperationPosition{CreatedAt: op.CreatedAt, ID: op.ID}
 		}
 	}
-	return out, nil
+	return out, invalid
 }
 
 func operationError(e error) error {

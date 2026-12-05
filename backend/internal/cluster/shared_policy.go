@@ -62,36 +62,41 @@ func (n *Node) syncSharedFlowCoordinator(ctx context.Context, s *sharedsql.Store
 		return t.Put(ctx, next, o.Revision)
 	})
 }
-func (n *Node) registerSharedProxy(ctx context.Context, s *sharedsql.Store, state *SharedLocal) error {
+func (n *Node) registerSharedProxy(ctx context.Context, s *sharedsql.Store, state *SharedLocal, object sharedsql.Object) (ManagedDatabaseCluster, error) {
+	var current ManagedDatabaseCluster
 	if err := n.publishSharedCapacity(ctx, s, state); err != nil {
-		return err
+		return current, err
 	}
 	instance, err := n.databaseInstance(ctx, state.ProxyID)
 	if err != nil {
-		return err
+		return current, err
 	}
-	o, err := s.Object(ctx, "database", state.Binding.ClusterID)
-	if err != nil {
-		return err
+	if object.ID == "" {
+		object, err = s.Object(ctx, "database", state.Binding.ClusterID)
+		if err != nil {
+			return current, err
+		}
 	}
-	var c ManagedDatabaseCluster
-	if err = json.Unmarshal(o.Body, &c); err != nil {
-		return err
+	if err = json.Unmarshal(object.Body, &current); err != nil {
+		return current, err
 	}
 	binding := protocol.ProxyAccountBinding{Name: state.Access.Username, NodeID: n.ID, InstanceID: state.ProxyID}
-	if slices.ContainsFunc(c.Proxies, func(r DatabaseRef) bool { return r.NodeID == n.ID && r.InstanceID == state.ProxyID }) && c.ProxyRouting != nil && slices.Contains(c.ProxyRouting.Accounts, binding) {
-		return nil
+	isLocalProxy := func(r DatabaseRef) bool { return r.NodeID == n.ID && r.InstanceID == state.ProxyID }
+	if slices.ContainsFunc(current.Proxies, isLocalProxy) && current.ProxyRouting != nil && slices.Contains(current.ProxyRouting.Accounts, binding) {
+		return current, nil
 	}
-	return s.Transact(ctx, n.ID, false, func(t *sharedsql.Tx) error {
+	err = s.Transact(ctx, n.ID, false, func(t *sharedsql.Tx) error {
 		o, err := t.Object(ctx, "database", state.Binding.ClusterID)
 		if err != nil {
 			return err
 		}
+		var c ManagedDatabaseCluster
 		if err = json.Unmarshal(o.Body, &c); err != nil {
 			return err
 		}
-		hasProxy := slices.ContainsFunc(c.Proxies, func(r DatabaseRef) bool { return r.NodeID == n.ID && r.InstanceID == state.ProxyID })
+		hasProxy := slices.ContainsFunc(c.Proxies, isLocalProxy)
 		if hasProxy && c.ProxyRouting != nil && slices.Contains(c.ProxyRouting.Accounts, binding) {
+			current = c
 			return nil
 		}
 		if !hasProxy {
@@ -108,8 +113,13 @@ func (n *Node) registerSharedProxy(ctx context.Context, s *sharedsql.Store, stat
 		c.Signature = ed25519.Sign(n.signing, databaseClusterBytes(c))
 		next := sharedObject("database", c.ID, c.Revision, c)
 		next.Identity = c.ClusterID
-		return t.Put(ctx, next, o.Revision)
+		if err := t.Put(ctx, next, o.Revision); err != nil {
+			return err
+		}
+		current = c
+		return nil
 	})
+	return current, err
 }
 func sharedMemberPolicy(c *ManagedDatabaseCluster) {
 	if c.ProxyRouting == nil {

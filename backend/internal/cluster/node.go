@@ -88,6 +88,9 @@ type Node struct {
 	advanceMu            sync.Mutex
 	sharedMu             sync.Mutex
 	sharedWorkMu         sync.Mutex
+	sharedMaintenance    sharedMaintenanceCache
+	operationKeysMu      sync.Mutex
+	operationKeys        map[string]operationSigningKey
 	shared               *sharedsql.Store
 	sharedLocal          *SharedLocal
 	sharedSQLMetrics     *sharedsql.Observations

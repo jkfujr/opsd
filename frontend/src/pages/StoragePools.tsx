@@ -91,8 +91,8 @@ function CreatePool({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<Preview>({ name: '', nodes: [emptyMember(), emptyMember(), emptyMember()], port_offset: 0, ec_enabled: false });
   const [credentials, setCredentials] = useState<Create['credentials']>({ access_key: '', secret_key: '' });
   const [plan, setPlan] = useState<Plan>();
-  const permission = useTargetPermissions();
   const targets = plan ? [plan.owner_node_id] : form.nodes.map((m) => m.node_id).filter(Boolean);
+  const permission = useTargetPermissions(targets);
   const denied = targets.map((id) => ({ id, reason: permission(id, 'write_storage') })).find((m) => m.reason);
   const blocked = denied && `${names.find((n) => n.id === denied.id)?.name ?? denied.id} · ${denied.reason}`;
   const preview = useCommand<Preview, Plan>({

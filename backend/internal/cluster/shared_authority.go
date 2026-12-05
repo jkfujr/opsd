@@ -19,67 +19,67 @@ func sharedObject(kind, id string, revision uint64, value any) sharedsql.Object 
 	body, _ := json.Marshal(value)
 	return sharedsql.Object{Kind: kind, ID: id, Revision: revision, Body: body}
 }
-func (n *Node) syncSharedDirectory(ctx context.Context, s *sharedsql.Store) error {
+func (n *Node) syncSharedDirectory(ctx context.Context, s *sharedsql.Store) ([]sharedsql.Object, error) {
+	objects, err := s.Objects(ctx, "admission", "member", "revocation", "database", "address", "trust")
+	if err != nil {
+		return nil, err
+	}
 	groups := map[string][]sharedsql.Object{}
-	for _, kind := range []string{"admission", "member", "revocation", "database", "address", "trust"} {
-		values, err := s.Objects(ctx, kind)
-		if err != nil {
-			return err
-		}
-		groups[kind] = values
+	for _, o := range objects {
+		groups[o.Kind] = append(groups[o.Kind], o)
 	}
 	tx, err := n.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	for _, o := range groups["admission"] {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO admissions(id,body) VALUES(?,?) ON CONFLICT(id) DO NOTHING", o.ID, string(o.Body)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, o := range groups["member"] {
 		var m Member
 		if err = json.Unmarshal(o.Body, &m); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO members(id,body,version,issuer) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,version=excluded.version,issuer=excluded.issuer WHERE members.version<excluded.version", m.ID, string(o.Body), m.Version, m.Issuer); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, o := range groups["revocation"] {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO revocations(id,body) VALUES(?,?) ON CONFLICT(id) DO NOTHING", o.ID, string(o.Body)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, o := range groups["database"] {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO managed_database_clusters(id,body,revision) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,revision=excluded.revision WHERE managed_database_clusters.revision<=excluded.revision", o.ID, string(o.Body), o.Revision); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, o := range groups["address"] {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO public_addresses(owner,revision,body) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision,body=excluded.body WHERE public_addresses.revision<excluded.revision", o.ID, o.Revision, string(o.Body)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, o := range groups["trust"] {
 		var policy TrustPolicy
 		if err = json.Unmarshal(o.Body, &policy); err != nil {
-			return err
+			return nil, err
 		}
 		current, e := readPolicy(ctx, tx)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		if current.Version.Counter > policy.Version.Counter {
 			continue
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO peer_trust_policy(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", string(o.Body)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	n.mu.Lock()
 	for _, o := range groups["revocation"] {
@@ -89,34 +89,26 @@ func (n *Node) syncSharedDirectory(ctx context.Context, s *sharedsql.Store) erro
 	}
 	n.mu.Unlock()
 	n.signalNetwork()
-	return nil
+	return objects, nil
 }
-func (n *Node) publishSharedMember(ctx context.Context, s *sharedsql.Store) error {
+func (n *Node) publishSharedMember(ctx context.Context, s *sharedsql.Store, revision uint64) error {
 	m, err := n.Self(ctx)
 	if err != nil {
 		return err
 	}
-	old, err := s.Object(ctx, "member", n.ID)
-	if err == nil && old.Revision >= m.Version {
+	if revision >= m.Version {
 		return nil
-	}
-	if err != nil && err != sql.ErrNoRows {
-		return err
 	}
 	return s.Transact(ctx, n.ID, false, func(t *sharedsql.Tx) error { return t.Import(ctx, sharedObject("member", n.ID, m.Version, m)) })
 }
 
-func (n *Node) publishSharedAddress(ctx context.Context, s *sharedsql.Store) error {
+func (n *Node) publishSharedAddress(ctx context.Context, s *sharedsql.Store, revision uint64) error {
 	address, err := readPublic(ctx, n.DB, n.ID)
 	if err != nil || address.Revision == 0 {
 		return err
 	}
-	old, err := s.Object(ctx, "address", n.ID)
-	if err == nil && old.Revision >= address.Revision {
+	if revision >= address.Revision {
 		return nil
-	}
-	if err != nil && err != sql.ErrNoRows {
-		return err
 	}
 	return s.Transact(ctx, n.ID, false, func(t *sharedsql.Tx) error {
 		return t.Import(ctx, sharedObject("address", n.ID, address.Revision, address))
@@ -165,7 +157,7 @@ func (n *Node) sharedChangeTrust(ctx context.Context, request TrustPolicyPatch) 
 		}
 	}
 	if err == nil {
-		err = n.syncSharedDirectory(ctx, s)
+		_, err = n.syncSharedDirectory(ctx, s)
 		n.signalNetwork()
 		n.notifyChange(Change{Resource: "peer_trust"})
 	}
@@ -178,21 +170,31 @@ func (n *Node) syncSharedCandidate(ctx context.Context, s *sharedsql.Store) erro
 		return err
 	}
 	value := c.CoordinatorCandidate || c.Console
-	old, err := s.Object(ctx, "candidate", n.ID)
-	body, _ := json.Marshal(value)
-	if err == nil && string(old.Body) == string(body) {
+	cache := &n.sharedMaintenance
+	if value == cache.candidate && n.Now().Before(cache.candidateUntil) {
 		return nil
 	}
+	old, err := s.Object(ctx, "candidate", n.ID)
+	body, _ := json.Marshal(value)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	return s.Transact(ctx, n.ID, false, func(t *sharedsql.Tx) error {
-		current, e := t.Object(ctx, "candidate", n.ID)
-		if e != nil && e != sql.ErrNoRows {
-			return e
+	if err == sql.ErrNoRows || string(old.Body) != string(body) {
+		if err := s.Transact(ctx, n.ID, false, func(t *sharedsql.Tx) error {
+			current, e := t.Object(ctx, "candidate", n.ID)
+			if e != nil && e != sql.ErrNoRows {
+				return e
+			}
+			if e == nil && string(current.Body) == string(body) {
+				return nil
+			}
+			return t.Put(ctx, sharedsql.Object{Kind: "candidate", ID: n.ID, Revision: current.Revision + 1, Body: body}, current.Revision)
+		}); err != nil {
+			return err
 		}
-		return t.Put(ctx, sharedsql.Object{Kind: "candidate", ID: n.ID, Revision: current.Revision + 1, Body: body}, current.Revision)
-	})
+	}
+	cache.candidate, cache.candidateUntil = value, n.Now().Add(sharedMaintenanceTTL)
+	return nil
 }
 func (n *Node) sharedToken(ctx context.Context) (string, string, time.Time, error) {
 	s, err := n.sharedStore(ctx)
@@ -278,7 +280,7 @@ func (n *Node) sharedAcceptMember(ctx context.Context, m Member, token string) e
 		return t.Put(ctx, sharedObject("member", m.ID, 1, m), 0)
 	})
 	if err == nil {
-		err = n.syncSharedDirectory(ctx, s)
+		_, err = n.syncSharedDirectory(ctx, s)
 		n.notify()
 	}
 	return err
@@ -328,7 +330,7 @@ func (n *Node) sharedRevoke(ctx context.Context, id string, expected *uint64) er
 		return nil
 	})
 	if err == nil {
-		err = n.syncSharedDirectory(ctx, s)
+		_, err = n.syncSharedDirectory(ctx, s)
 		n.notify()
 	}
 	return err

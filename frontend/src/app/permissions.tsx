@@ -1,30 +1,48 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import type { Operation } from '../api/types';
+import { useQueries } from '@tanstack/react-query';
+import { get } from '../api/http';
+import type { NodeList, Operation } from '../api/types';
+import { useVisible } from '../lib/hooks';
 import { useNodes } from './queries';
 import { useSession } from './session';
 
-type TargetPermission = (id: string | undefined, capability: string) => string | undefined;
-const TargetPermissions = createContext<TargetPermission>(() => '目标权限暂不可用');
-
-export function TargetPermissionsProvider({ children }: { children: ReactNode }) {
+export function useTargetPermissions(ids: readonly (string | undefined)[]) {
   const { local_node_id: local } = useSession();
+  const visible = useVisible();
   const { data } = useNodes();
-  const permission = useMemo<TargetPermission>(() => {
-    const nodes = new Map(data?.items.map((node) => [node.id, node]));
-    return (id, capability) => {
-      if (!id) return '请选择目标节点';
-      if (id === local) return;
-      const target = nodes.get(id);
-      if (target?.revoked_at) return '目标节点已撤销';
-      if (target && !target.connected) return '目标节点离线';
-      if (!target?.source_capabilities) return '目标权限暂不可用';
-      if (!target.source_capabilities.includes(capability)) return '目标未授权';
-    };
-  }, [data, local]);
-  return <TargetPermissions.Provider value={permission}>{children}</TargetPermissions.Provider>;
+  const nodes = new Map(data?.items.map((node) => [node.id, node]));
+  const targets = [...new Set(ids.filter((id): id is string => {
+    if (!id || id === local) return false;
+    const node = nodes.get(id);
+    return !!node?.connected && !node.revoked_at;
+  }))];
+  const results = useQueries({
+    queries: targets.map((id) => ({
+      queryKey: ['node-source-capabilities', id],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const list = await get<NodeList>('/nodes', { signal, query: { source_capabilities: id } });
+        return list.items.find((node) => node.id === id)?.source_capabilities ?? null;
+      },
+      staleTime: 10_000,
+      refetchInterval: visible ? 15_000 : false,
+      retry: false,
+    })),
+  });
+  const permissions = new Map(targets.map((id, index) => [id, results[index]]));
+  return (id: string | undefined, capability: string): string | undefined => {
+    if (!id) return '请选择目标节点';
+    if (id === local) return;
+    const target = nodes.get(id);
+    if (target?.revoked_at) return '目标节点已撤销';
+    if (target && !target.connected) return '目标节点离线';
+    const query = permissions.get(id);
+    if (!query || query.isError || !query.data) return '目标权限暂不可用';
+    if (!query.data.includes(capability)) return '目标未授权';
+  };
 }
 
-export const useTargetPermissions = () => useContext(TargetPermissions);
+export function useTargetPermission(id: string | undefined, capability: string) {
+  return useTargetPermissions([id])(id, capability);
+}
 
 const operationCapabilities: Record<string, string> = {
   container: 'manage_container', compose: 'manage_compose', compose_register: 'manage_compose', task_save: 'run_task', task_run: 'run_task',
@@ -36,8 +54,8 @@ const operationCapabilities: Record<string, string> = {
 };
 
 export function useOperationPermission(operation?: Operation) {
-  const permission = useTargetPermissions();
-  if (!operation) return;
-  const capability = operationCapabilities[operation.subject];
-  if (capability) return permission(operation.coordinator_epoch ? operation.coordinator : operation.id.split('_', 1)[0], capability);
+  const capability = operation && operationCapabilities[operation.subject];
+  const id = operation && (operation.coordinator_epoch ? operation.coordinator : operation.id.split('_', 1)[0]);
+  const reason = useTargetPermission(capability ? id : undefined, capability ?? '');
+  if (capability) return reason;
 }

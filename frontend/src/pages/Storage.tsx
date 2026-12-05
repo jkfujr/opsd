@@ -4,7 +4,7 @@ import { CircleCheck, HardDrive, Pencil, Plus, ScanLine } from 'lucide-react';
 import { call, enc, getVersioned, newKey } from '../api/http';
 import type { StorageCheck, StorageProbe, StorageTarget, StorageTargetInput } from '../api/types';
 import { useNodes, useStorageTargets } from '../app/queries';
-import { useTargetPermissions } from '../app/permissions';
+import { useTargetPermission } from '../app/permissions';
 import { useCommand } from '../app/commands';
 import { useSession } from '../app/session';
 import { invalidateResource } from '../app/query';
@@ -34,7 +34,7 @@ export function Storage() {
 }
 
 function TargetCard({ t, onEdit }: { t: StorageTarget; onEdit: () => void }) {
-  const blocked = useTargetPermissions()(t.node_id, 'write_storage');
+  const blocked = useTargetPermission(t.node_id, 'write_storage');
   const [probePrefix, setProbePrefix] = useState(t.connection_check?.prefix ?? '');
   const [prefix, setPrefix] = useState(t.check?.prefix ?? 'opsd/');
   const path = `/storage/targets/${enc(t.id)}`;
@@ -101,7 +101,7 @@ function TargetDialog({ open, target, onClose }: { open: boolean; target?: Stora
   const nodes = useNodes();
   const [id, setId] = useState('');
   const [form, setForm] = useState<StorageTargetInput>({ endpoint: '', bucket: '', region: '', access_style: 'path', dedicated_bucket: true, node_id: session.local_node_id, name: '', enabled: true });
-  const blocked = useTargetPermissions()(form.node_id, 'write_storage');
+  const blocked = useTargetPermission(form.node_id, 'write_storage');
   const [credMode, setCredMode] = useState<'same' | 'split'>('same');
   const [cred, setCred] = useState({ receive: { ...emptyCred }, store: { ...emptyCred }, compact: { ...emptyCred } });
   const [etag, setEtag] = useState<string | undefined>();

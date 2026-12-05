@@ -222,20 +222,39 @@ func (n *Node) storageLoop() {
 }
 
 func (n *Node) sampleLoop() {
+	startup := time.NewTimer(localHistoryInitTimeout)
 	select {
 	case <-n.ctx.Done():
+		startup.Stop()
 		return
 	case <-n.history.sampleReady:
+		startup.Stop()
+	case <-startup.C:
+		if n.Log != nil && n.ctx.Err() == nil {
+			n.Log("本机监控历史采样等待初始化已达 %s", localHistoryInitTimeout)
+		}
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-n.history.sampleReady:
+		}
 	}
 	for {
 		ctx, cancel := context.WithTimeout(n.ctx, 10*time.Second)
-		c, e := n.Config(ctx)
+		c, err := n.Config(ctx)
 		interval := 5 * time.Minute
-		if e == nil {
+		if err != nil {
+			err = fmt.Errorf("读取采样配置：%w", err)
+		} else {
 			interval = time.Duration(c.IntervalMinutes) * time.Minute
-			_ = n.sample(ctx, interval)
+			if err = n.sample(ctx, interval); err != nil {
+				err = fmt.Errorf("采集或保存样本：%w", err)
+			}
 		}
 		cancel()
+		if err != nil && n.Log != nil && n.ctx.Err() == nil {
+			n.Log("本机监控历史采样失败：%v", err)
+		}
 		now := n.Now().UTC()
 		timer := time.NewTimer(now.Truncate(interval).Add(interval).Sub(now))
 		select {

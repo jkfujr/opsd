@@ -4525,11 +4525,16 @@ type OperationStepState string
 
 // Overview defines model for Overview.
 type Overview struct {
-	Nodes             []OverviewNode    `json:"nodes"`
-	PendingOperations []Operation       `json:"pending_operations"`
-	Summary           MonitoringSummary `json:"summary"`
-	Unavailable       *[]string         `json:"unavailable,omitempty"`
-	UpdatedAt         time.Time         `json:"updated_at"`
+	Nodes             []OverviewNode `json:"nodes"`
+	PendingOperations []Operation    `json:"pending_operations"`
+
+	// StaleSamples 已确认连续两个采样间隔未写入本机监控历史的在线节点 ID。
+	StaleSamples *[]string         `json:"stale_samples,omitempty"`
+	Summary      MonitoringSummary `json:"summary"`
+
+	// Unavailable 当前离线的有效节点 ID。
+	Unavailable *[]string `json:"unavailable,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // OverviewNode defines model for OverviewNode.
@@ -5994,8 +5999,10 @@ type GetMonitoringArchiveStatusParams struct {
 
 // ListNodesParams defines parameters for ListNodes.
 type ListNodesParams struct {
-	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
-	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	// SourceCapabilities 管理员会话等待指定节点的能力查询。填节点 ID 或 all。省略时仅返回现有结果。
+	SourceCapabilities *string `form:"source_capabilities,omitempty" json:"source_capabilities,omitempty"`
+	Limit              *int    `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor             *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // RenameNodeParams defines parameters for RenameNode.
@@ -9526,6 +9533,19 @@ func (siw *ServerInterfaceWrapper) ListNodes(w http.ResponseWriter, r *http.Requ
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListNodesParams
+
+	// ------------- Optional query parameter "source_capabilities" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source_capabilities", r.URL.Query(), &params.SourceCapabilities, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source_capabilities"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source_capabilities", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "limit" -------------
 

@@ -225,18 +225,23 @@ func (s *Store) Object(ctx context.Context, kind, id string) (_ Object, err erro
 	defer func() { finish(err) }()
 	return object(ctx, s.DB, kind, id)
 }
-func (s *Store) Objects(ctx context.Context, kind string) (_ []Object, err error) {
+func (s *Store) Objects(ctx context.Context, kind string, otherKinds ...string) (_ []Object, err error) {
 	ctx, finish := s.ObserveRead(ctx)
 	defer func() { finish(err) }()
-	rows, err := s.DB.QueryContext(ctx, "SELECT id,revision,COALESCE(identity_key,''),body FROM shared_objects WHERE kind=? ORDER BY id", kind)
+	args := []any{kind}
+	for _, otherKind := range otherKinds {
+		args = append(args, otherKind)
+	}
+	placeholders := "?" + strings.Repeat(",?", len(otherKinds))
+	rows, err := s.DB.QueryContext(ctx, "SELECT kind,id,revision,COALESCE(identity_key,''),body FROM shared_objects WHERE kind IN ("+placeholders+") ORDER BY kind,id", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Object{}
 	for rows.Next() {
-		o := Object{Kind: kind}
-		if err = rows.Scan(&o.ID, &o.Revision, &o.Identity, &o.Body); err != nil {
+		var o Object
+		if err = rows.Scan(&o.Kind, &o.ID, &o.Revision, &o.Identity, &o.Body); err != nil {
 			return nil, err
 		}
 		out = append(out, o)

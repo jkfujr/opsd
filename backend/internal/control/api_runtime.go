@@ -211,7 +211,7 @@ async function openDocs(){
   const plugins=[];let csrf='';
   if(!token){
     const read=async path=>{try{const res=await fetch('/api/v2'+path,{signal:AbortSignal.timeout(3000)});if(res.ok)return await res.json();}catch{}};
-    const [session,list,archive,storage]=await Promise.all(['/auth/sessions/current','/nodes','/monitoring/config','/storage/targets'].map(read));
+    const [session,list,archive,storage]=await Promise.all(['/auth/sessions/current','/nodes?source_capabilities=all','/monitoring/config','/storage/targets'].map(read));
     if(session){csrf=session.csrf_token;plugins.push(()=>targetGuard(session,new Map(list?.items.map(node=>[node.id,node])),archive,new Map(storage?.items.map(target=>[target.id,target.node_id]))));}
   }
   SwaggerUIBundle({spec:await response.json(),dom_id:'#swagger-ui',persistAuthorization:false,validatorUrl:null,tryItOutEnabled:false,queryConfigEnabled:false,plugins,requestInterceptor:request=>{if(new URL(request.url,location.href).origin!==location.origin)throw Error('仅支持当前节点');if(token){request.headers.Authorization='Bearer '+token;request.credentials='omit';}else{request.credentials='same-origin';if(!['GET','HEAD'].includes(request.method))request.headers['X-CSRF-Token']=csrf;}return request;}});

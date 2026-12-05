@@ -14,15 +14,34 @@ import (
 	"github.com/jkfujr/opsd/internal/requeststate"
 )
 
-func (s *Server) ListNodes(w http.ResponseWriter, r *http.Request, _ httpapi.ListNodesParams) {
+func (s *Server) ListNodes(w http.ResponseWriter, r *http.Request, params httpapi.ListNodesParams) {
 	items, err := s.nodes(r.Context())
 	if err == nil && access(r.Context()) == nil {
+		var capabilityTarget string
+		if params.SourceCapabilities != nil {
+			capabilityTarget = *params.SourceCapabilities
+		}
+		request := map[string]bool{"source_capabilities": true}
+		type capabilityReply struct {
+			SourceCapabilities *[]string `json:"source_capabilities"`
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		var workers sync.WaitGroup
 		slots := make(chan struct{}, 8)
 		for i := range items {
 			if !items[i].Connected || items[i].RevokedAt != nil {
+				continue
+			}
+			if capabilityTarget == "" {
+				var result capabilityReply
+				status := s.node.CurrentRead(ctx, items[i].Id, "api.capabilities", request, &result, 5*time.Second)
+				if status.State == "ready" {
+					items[i].SourceCapabilities = result.SourceCapabilities
+				}
+				continue
+			}
+			if capabilityTarget != "all" && capabilityTarget != items[i].Id {
 				continue
 			}
 			workers.Go(func() {
@@ -32,10 +51,8 @@ func (s *Server) ListNodes(w http.ResponseWriter, r *http.Request, _ httpapi.Lis
 				case <-ctx.Done():
 					return
 				}
-				var result struct {
-					SourceCapabilities *[]string `json:"source_capabilities"`
-				}
-				if e := s.node.Call(ctx, items[i].Id, "api.capabilities", map[string]bool{"source_capabilities": true}, &result); e == nil {
+				var result capabilityReply
+				if e := s.node.Call(ctx, items[i].Id, "api.capabilities", request, &result); e == nil {
 					items[i].SourceCapabilities = result.SourceCapabilities
 				}
 			})

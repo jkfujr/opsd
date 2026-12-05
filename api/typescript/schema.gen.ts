@@ -1824,7 +1824,10 @@ export interface components {
             summary: components["schemas"]["MonitoringSummary"];
             nodes: components["schemas"]["OverviewNode"][];
             pending_operations: components["schemas"]["Operation"][];
+            /** @description 当前离线的有效节点 ID。 */
             unavailable?: string[];
+            /** @description 已确认连续两个采样间隔未写入本机监控历史的在线节点 ID。 */
+            stale_samples?: string[];
         };
         MonitoringPoint: {
             /** Format: date-time */
@@ -4630,6 +4633,8 @@ export interface operations {
     listNodes: {
         parameters: {
             query?: {
+                /** @description 管理员会话等待指定节点的能力查询。填节点 ID 或 all。省略时仅返回现有结果。 */
+                source_capabilities?: string;
                 limit?: number;
                 cursor?: string;
             };

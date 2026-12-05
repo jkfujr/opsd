@@ -434,12 +434,43 @@ func (n *Node) verifyStoredRecord(ctx context.Context, r Record) error {
 	if err != nil {
 		return err
 	}
+	key, _ := identity.Decode(member.Signing)
+	return n.verifyRecordWithKey(r, key)
+}
+
+type operationSigningKey struct {
+	version uint64
+	signing string
+	key     ed25519.PublicKey
+}
+
+func (n *Node) operationRecordKey(member Member) ed25519.PublicKey {
+	n.operationKeysMu.Lock()
+	defer n.operationKeysMu.Unlock()
+	cached, ok := n.operationKeys[member.ID]
+	if ok && cached.version == member.Version && cached.signing == member.Signing {
+		return cached.key
+	}
 	key, err := identity.Decode(member.Signing)
-	if err != nil || r.Cluster != n.cluster || r.Sequence == 0 || r.ID != fmt.Sprintf("%s~%s~%s~%020d", r.Owner, r.Kind, r.Object, r.Sequence) || !ed25519.Verify(key, recordBytes(r), r.Signature) {
+	if err != nil {
+		return nil
+	}
+	if !ok || member.Version >= cached.version {
+		if n.operationKeys == nil {
+			n.operationKeys = map[string]operationSigningKey{}
+		}
+		n.operationKeys[member.ID] = operationSigningKey{member.Version, member.Signing, key}
+	}
+	return key
+}
+
+func (n *Node) verifyRecordWithKey(r Record, key ed25519.PublicKey) error {
+	if len(key) != ed25519.PublicKeySize || r.Cluster != n.cluster || r.Sequence == 0 || r.ID != fmt.Sprintf("%s~%s~%s~%020d", r.Owner, r.Kind, r.Object, r.Sequence) || !ed25519.Verify(key, recordBytes(r), r.Signature) {
 		return fault("conflict", "历史记录签名无效："+r.ID)
 	}
 	return nil
 }
+
 func (n *Node) exportShared(ctx context.Context, q sharedExportRequest) (sharedExport, error) {
 	out := sharedExport{Records: []Record{}, Flows: []sharedsql.Flow{}, Sources: []string{}}
 	if !n.sharedEnabled() {

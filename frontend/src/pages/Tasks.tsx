@@ -5,7 +5,7 @@ import { CalendarClock, History, Ellipsis, Pencil, Play, Plus, ChevronLeft } fro
 import { call, enc, get, getVersioned, newKey } from '../api/http';
 import type { Operation, ScheduledTaskDefinition, ScheduledTaskMetadata, ScheduledTaskRuns } from '../api/types';
 import { useNodes, useTasks } from '../app/queries';
-import { useTargetPermissions } from '../app/permissions';
+import { useTargetPermission } from '../app/permissions';
 import { useCommand } from '../app/commands';
 import { confirm } from '../app/confirm';
 import { useSession } from '../app/session';
@@ -45,7 +45,7 @@ export function Tasks() {
 }
 
 function TaskRow({ t, onEdit, onRuns }: { t: ScheduledTaskMetadata; onEdit: () => void; onRuns: () => void }) {
-  const blocked = useTargetPermissions()(t.node_id, 'run_task');
+  const blocked = useTargetPermission(t.node_id, 'run_task');
   const run = useCommand<void, Operation>({
     label: `执行任务 ${t.name}`,
     node: t.node_id ?? '',
@@ -110,7 +110,7 @@ function TaskEditor({ open, task, onClose }: { open: boolean; task?: ScheduledTa
   const [taskId, setTaskId] = useState('');
   const [def, setDef] = useState<ScheduledTaskDefinition>(blank);
   const target = task?.node_id ?? node;
-  const blocked = useTargetPermissions()(target, 'run_task');
+  const blocked = useTargetPermission(target, 'run_task');
   const existing = useQuery({
     queryKey: ['tasks', 'definition', task?.node_id, task?.id],
     queryFn: ({ signal }) => getVersioned<ScheduledTaskDefinition>(`/nodes/${enc(task!.node_id!)}/tasks/${enc(task!.id)}/definition`, { signal }),

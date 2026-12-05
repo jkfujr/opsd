@@ -153,6 +153,11 @@ func (h *LocalHistory) Bounds(ctx context.Context) (first, last sql.NullInt64, e
 	return
 }
 
+func (h *LocalHistory) Latest(ctx context.Context) (last sql.NullInt64, err error) {
+	err = h.reader.QueryRowContext(ctx, "SELECT max(collected_at) FROM history_samples").Scan(&last)
+	return
+}
+
 func (h *LocalHistory) Sizes() (int64, int64, error) {
 	main, err := historySize(h.path)
 	if err != nil {

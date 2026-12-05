@@ -19,16 +19,23 @@ func (s *Server) GetOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	items := []cluster.OverviewNode{}
 	readings := []monitoring.Reading{}
+	unavailable := []string{}
+	staleSamples := []string{}
 	for _, node := range nodes {
 		if node.RevokedAt != nil {
 			continue
 		}
 		reading := s.node.Reading(ctx, node.Id)
+		if !node.Connected {
+			unavailable = append(unavailable, node.Id)
+		} else if reading.HistorySampleStale {
+			staleSamples = append(staleSamples, node.Id)
+		}
 		items = append(items, cluster.OverviewNode{Node: node, Reading: reading})
 		readings = append(readings, reading)
 	}
-	pending, unavailable := s.node.PendingKnown()
-	s.resultError(w, r, 200, cluster.Overview{UpdatedAt: s.now(), Nodes: items, Summary: monitoring.Aggregate(readings, s.now()), PendingOperations: pending, Unavailable: unavailable}, e)
+	pending := s.node.PendingKnown()
+	s.resultError(w, r, 200, cluster.Overview{UpdatedAt: s.now(), Nodes: items, Summary: monitoring.Aggregate(readings, s.now()), PendingOperations: pending, Unavailable: unavailable, StaleSamples: staleSamples}, e)
 }
 func (s *Server) GetMonitoringHistory(w http.ResponseWriter, r *http.Request, _ httpapi.GetMonitoringHistoryParams) {
 	targets, q, e := s.historyTargets(r)

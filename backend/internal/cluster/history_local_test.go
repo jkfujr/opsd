@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +23,66 @@ func seedOldHistory(t *testing.T, n *Node, m protocol.Metrics) {
 	body, _ := json.Marshal(m)
 	if _, err := n.DB.Exec("INSERT INTO monitoring_samples(collected_at,body) VALUES(?,?)", m.CollectedAt.Unix(), string(body)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLocalHistorySampleIssueUsesActiveStore(t *testing.T) {
+	n, _ := openTestNode(t)
+	now := n.Now().UTC().Truncate(5 * time.Minute)
+	n.Now = func() time.Time { return now }
+	started := now.Add(-10 * time.Minute)
+	if stale, issue := n.localHistorySampleIssue(t.Context(), nil, now, now); stale || issue != "" {
+		t.Fatal("启动宽限期内报告告警", stale, issue)
+	}
+	if stale, issue := n.localHistorySampleIssue(t.Context(), nil, started, now); !stale || issue != "两个采样间隔内未写入样本" {
+		t.Fatal("未发现空历史库", stale, issue)
+	}
+	seedOldHistory(t, n, testHistoryMetric(started, 2))
+	if stale, issue := n.localHistorySampleIssue(t.Context(), nil, started, now); !stale || !strings.Contains(issue, started.Format(time.RFC3339)) {
+		t.Fatal("未发现旧库最后样本过期", stale, issue)
+	}
+
+	if err := n.initializeLocalHistory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h, _, _, _ := n.history.snapshot()
+	if err := n.saveHistorySample(t.Context(), testHistoryMetric(now, 2), 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if stale, issue := n.localHistorySampleIssue(t.Context(), h, started, now); stale || issue != "" {
+		t.Fatal("新库已写入，仍报告采样过期", stale, issue)
+	}
+}
+
+func TestSampleLoopLogsFailedRound(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{"配置读取失败", "UPDATE node_identity SET config='{' WHERE id=1", "读取采样配置"},
+		{"旧库写入失败", "DROP TABLE monitoring_samples", "采集或保存样本：SQL logic error: no such table: monitoring_samples"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, _ := openTestNode(t)
+			n.Executor = &metricExecutor{}
+			n.history.allowSampling()
+			if _, err := n.DB.Exec(tc.query); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(n.ctx, 3*time.Second)
+			defer cancel()
+			n.ctx = ctx
+			var message string
+			n.Log = func(format string, args ...any) {
+				message = fmt.Sprintf(format, args...)
+				cancel()
+			}
+			n.sampleLoop()
+			if !strings.Contains(message, "本机监控历史采样失败") || !strings.Contains(message, tc.want) {
+				t.Fatal("缺少采样失败原因", message)
+			}
+		})
 	}
 }
 

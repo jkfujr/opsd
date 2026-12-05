@@ -24,9 +24,10 @@ import (
 )
 
 type apiExecutor struct {
-	cores int
-	cpu   float64
-	live  atomic.Int32
+	cores     int
+	cpu       float64
+	live      atomic.Int32
+	historyAt time.Time
 	// existing 是读回时报告“已存在”的库名，用来模拟集群里已有该库。
 	existing atomic.Value
 	// existsErr 非空时读回直接失败，用来模拟集群不可达。
@@ -39,9 +40,13 @@ func (e *apiExecutor) Call(_ context.Context, p protocol.Payload) (protocol.Payl
 		if p.Stream == "live" {
 			e.live.Add(1)
 		}
+		at := time.Now().UTC()
+		if p.Stream == "history" && !e.historyAt.IsZero() {
+			at = e.historyAt
+		}
 		used, total := uint64(e.cores*20), uint64(e.cores*100)
 		cpu := e.cpu
-		return &protocol.MonitoringResult{Metrics: protocol.Metrics{CollectedAt: time.Now().UTC(), CPUCores: e.cores, CPUUsage: &cpu, MemoryUsed: &used, MemoryTotal: &total, Errors: []string{}}, Firewall: "enabled"}, nil
+		return &protocol.MonitoringResult{Metrics: protocol.Metrics{CollectedAt: at, CPUCores: e.cores, CPUUsage: &cpu, MemoryUsed: &used, MemoryTotal: &total, Errors: []string{}}, Firewall: "enabled"}, nil
 	case *protocol.DatabaseExists:
 		if failure, _ := e.existsErr.Load().(error); failure != nil {
 			return nil, failure
@@ -182,8 +187,13 @@ func TestTargetCapabilitiesAndRemoteTokenRegeneration(t *testing.T) {
 	assertTarget := func(n *apiNode, client *http.Client, raw string, want []string) {
 		t.Helper()
 		var list httpapi.NodeList
-		if got := apiCall(t, client, n.web.URL, "GET", nodesPath, raw, "", "", nil, &list); got != 200 {
+		if got := apiCall(t, client, n.web.URL, "GET", nodesPath+"?source_capabilities="+target.node.ID, raw, "", "", nil, &list); got != 200 {
 			t.Fatalf("节点列表返回 %d", got)
+		}
+		for _, item := range list.Items {
+			if item.Id != target.node.ID && item.SourceCapabilities != nil {
+				t.Fatalf("指定节点能力查询返回了其他节点的授权：%s", item.Id)
+			}
 		}
 		for _, item := range list.Items {
 			if item.Id != target.node.ID {

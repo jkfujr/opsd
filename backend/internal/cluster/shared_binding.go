@@ -48,6 +48,18 @@ type SharedLocal struct {
 	Migration     *sharedMigration             `json:"migration,omitempty"`
 }
 
+const sharedMaintenanceTTL = 30 * time.Second
+
+// 仅在 sharedWorkMu 保护下用于后台补齐，不参与共享授权和写入前复核。
+type sharedMaintenanceCache struct {
+	store           *sharedsql.Store
+	capacities      map[string]bool
+	capacitiesUntil time.Time
+	candidate       bool
+	candidateUntil  time.Time
+	consolesUntil   time.Time
+}
+
 func (n *Node) sharedIdentity() (*age.X25519Identity, error) {
 	state := n.sharedState()
 	if state == nil {
@@ -313,19 +325,37 @@ func (n *Node) reconcileShared(ctx context.Context) error {
 	if phase != "active" {
 		return nil
 	}
-	if err = n.syncSharedDirectory(ctx, store); err != nil {
+	objects, err := n.syncSharedDirectory(ctx, store)
+	if err != nil {
 		return err
 	}
 	if err = n.reconcileSharedRevocations(ctx, s); err != nil {
 		return err
 	}
-	if err = n.registerSharedProxy(ctx, store, s); err != nil {
+	cache := &n.sharedMaintenance
+	if cache.store != store {
+		*cache = sharedMaintenanceCache{store: store}
+	}
+	var database sharedsql.Object
+	var memberRevision, addressRevision uint64
+	for _, object := range objects {
+		switch {
+		case object.Kind == "database" && object.ID == s.Binding.ClusterID:
+			database = object
+		case object.Kind == "member" && object.ID == n.ID:
+			memberRevision = object.Revision
+		case object.Kind == "address" && object.ID == n.ID:
+			addressRevision = object.Revision
+		}
+	}
+	current, err := n.registerSharedProxy(ctx, store, s, database)
+	if err != nil {
 		return err
 	}
-	if current, e := n.DatabaseCluster(ctx, s.Binding.ClusterID); e == nil && current.Revision != s.Cluster.Revision {
+	if !current.Deleted && current.Revision != s.Cluster.Revision {
 		s.Cluster = current
-		if e = n.saveSharedLocal(ctx, *s); e != nil {
-			return e
+		if err = n.saveSharedLocal(ctx, *s); err != nil {
+			return err
 		}
 	}
 	if s.Phase != "active" {
@@ -344,16 +374,13 @@ func (n *Node) reconcileShared(ctx context.Context) error {
 	if err = n.syncSharedCandidate(ctx, store); err != nil {
 		return err
 	}
-	if consoles := n.SharedConsoles(ctx); !consoles.Cached && consoles != s.Consoles {
-		s.Consoles = consoles
-		if err = n.saveSharedLocal(ctx, *s); err != nil {
-			return err
-		}
-	}
-	if err = n.publishSharedMember(ctx, store); err != nil {
+	if err = n.syncSharedConsoles(ctx, s); err != nil {
 		return err
 	}
-	return n.publishSharedAddress(ctx, store)
+	if err = n.publishSharedMember(ctx, store, memberRevision); err != nil {
+		return err
+	}
+	return n.publishSharedAddress(ctx, store, addressRevision)
 }
 func stepID(node, key string) string {
 	sum := sha256.Sum256([]byte(key))

@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { call, enc, get } from '../api/http';
 import type { ComposeProjectItem, ContainerActionRequest, ContainerDetail, ContainerListItem, ContainerLogs, Operation } from '../api/types';
 import { useCompose, useContainers, useNodes } from '../app/queries';
-import { useTargetPermissions } from '../app/permissions';
+import { useTargetPermission } from '../app/permissions';
 import { useCommand } from '../app/commands';
 import { confirm } from '../app/confirm';
 import { ops } from '../app/ops';
@@ -130,8 +130,8 @@ function GroupRows({ name, items, onOpen, showGroup }: { name: string; items: Co
 }
 
 function ContainerActions({ c, active, onOpen }: { c: ContainerListItem; active: boolean; onOpen?: () => void }) {
-  const targetPermission = useTargetPermissions();
-  const blocked = c.read_only_reason || targetPermission(c.node_id, 'manage_container');
+  const targetPermission = useTargetPermission(c.read_only_reason ? undefined : c.node_id, 'manage_container');
+  const blocked = c.read_only_reason || targetPermission;
   const command = useCommand<ContainerActionRequest, Operation>({
     label: ({ action }) => containerActionLabel[action],
     node: c.node_id,
@@ -320,7 +320,7 @@ function ComposeList({ node, setNode, nodes }: { node: string; setNode: (v?: str
 }
 
 function ComposeCard({ p }: { p: ComposeProjectItem }) {
-  const blocked = useTargetPermissions()(p.node_id, 'manage_compose');
+  const blocked = useTargetPermission(p.node_id, 'manage_compose');
   const base = `/nodes/${enc(p.node_id)}/engines/${enc(p.engine_id)}/compose-projects/${enc(p.id)}`;
   const active = useActiveOp('compose', p.id);
   const action = useCommand<'pull' | 'start' | 'stop' | 'recreate' | 'update', Operation>({

@@ -16,6 +16,12 @@ type liveRead struct {
 	err   error
 }
 
+type metricsRead struct {
+	protocol.MonitoringResult
+	Pending     []Operation `json:"pending_operations"`
+	SampleStale bool        `json:"history_sample_stale,omitempty"`
+}
+
 func (n *Node) metrics(ctx context.Context, stream string) (protocol.MonitoringResult, error) {
 	if cached := n.telemetry.CurrentHost(); cached != nil {
 		return *cached, nil
@@ -130,7 +136,8 @@ type Overview struct {
 	Nodes             []OverviewNode     `json:"nodes"`
 	Summary           monitoring.Summary `json:"summary"`
 	PendingOperations []Operation        `json:"pending_operations"`
-	Unavailable       []string           `json:"unavailable,omitempty"`
+	Unavailable       []string           `json:"unavailable"`
+	StaleSamples      []string           `json:"stale_samples"`
 }
 type OverviewNode struct {
 	Node    any                `json:"node"`
@@ -139,10 +146,7 @@ type OverviewNode struct {
 
 func (n *Node) Reading(ctx context.Context, id string) monitoring.Reading {
 	r := monitoring.Reading{NodeID: id, State: "offline", Firewall: "unknown"}
-	var m struct {
-		protocol.MonitoringResult
-		Pending []Operation `json:"pending_operations"`
-	}
+	var m metricsRead
 	status := n.CurrentRead(ctx, id, "metrics", nil, &m, 3*time.Second)
 	r.Read = status
 	if status.DataAt == nil || status.State != "ready" {
@@ -171,6 +175,7 @@ func (n *Node) Reading(ctx context.Context, id string) monitoring.Reading {
 		r.State = "partial"
 	}
 	r.Metrics = &m.Metrics
+	r.HistorySampleStale = m.SampleStale
 	r.Firewall = m.Firewall
 	r.FirewallError = m.FirewallError
 	n.liveMu.Lock()
@@ -183,7 +188,7 @@ func (n *Node) Reading(ctx context.Context, id string) monitoring.Reading {
 	n.liveMu.Unlock()
 	return r
 }
-func (n *Node) PendingKnown() ([]Operation, []string) {
+func (n *Node) PendingKnown() []Operation {
 	n.liveMu.Lock()
 	pending := map[string][]Operation{}
 	states := map[string]string{}
@@ -195,15 +200,12 @@ func (n *Node) PendingKnown() ([]Operation, []string) {
 	}
 	n.liveMu.Unlock()
 	out := []Operation{}
-	unavailable := []string{}
 	for id, ops := range pending {
+		pendingSync := !n.Connected(id) || states[id] != "ready"
 		for _, op := range ops {
-			op.ResultPendingSync = !n.Connected(id) || states[id] != "ready"
+			op.ResultPendingSync = pendingSync
 			out = append(out, op)
 		}
-		if !n.Connected(id) || states[id] != "ready" {
-			unavailable = append(unavailable, id)
-		}
 	}
-	return out, unavailable
+	return out
 }

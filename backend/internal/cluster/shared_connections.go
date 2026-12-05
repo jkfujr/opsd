@@ -36,7 +36,7 @@ func saveSharedCapacity(ctx context.Context, store *sharedsql.Store, node, kind,
 
 func (n *Node) publishSharedCapacity(ctx context.Context, store *sharedsql.Store, state *SharedLocal) error {
 	id := n.ID + "/" + state.ProxyID
-	if _, err := store.Object(ctx, "proxy_capacity", id); err == sql.ErrNoRows {
+	if err := n.checkSharedCapacityPresence(ctx, store, "proxy_capacity", id); err == sql.ErrNoRows {
 		observed, e := n.readProxyRouting(ctx, state.ProxyID, nil)
 		if e != nil {
 			return e
@@ -52,7 +52,7 @@ func (n *Node) publishSharedCapacity(ctx context.Context, store *sharedsql.Store
 			continue
 		}
 		id := ref.NodeID + "/" + ref.InstanceID
-		if _, err := store.Object(ctx, "database_capacity", id); err == nil {
+		if err := n.checkSharedCapacityPresence(ctx, store, "database_capacity", id); err == nil {
 			continue
 		} else if err != sql.ErrNoRows {
 			return err
@@ -66,6 +66,24 @@ func (n *Node) publishSharedCapacity(ctx context.Context, store *sharedsql.Store
 		}
 	}
 	return nil
+}
+
+func (n *Node) checkSharedCapacityPresence(ctx context.Context, store *sharedsql.Store, kind, id string) error {
+	cache := &n.sharedMaintenance
+	now := n.Now()
+	if !now.Before(cache.capacitiesUntil) {
+		cache.capacities = make(map[string]bool)
+		cache.capacitiesUntil = now.Add(sharedMaintenanceTTL)
+	}
+	key := kind + "/" + id
+	if cache.capacities[key] {
+		return nil
+	}
+	_, err := store.Object(ctx, kind, id)
+	if err == nil {
+		cache.capacities[key] = true
+	}
+	return err
 }
 
 func sharedProxyConnections(observation protocol.ProxyRoutingObservation) map[string]int {

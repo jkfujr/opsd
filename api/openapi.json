@@ -689,6 +689,16 @@
         ],
         "parameters": [
           {
+            "name": "source_capabilities",
+            "in": "query",
+            "required": false,
+            "description": "管理员会话等待指定节点的能力查询。填节点 ID 或 all。省略时仅返回现有结果。",
+            "schema": {
+              "type": "string",
+              "pattern": "^(all|[0-9a-f]{32})$"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -14615,6 +14625,14 @@
             }
           },
           "unavailable": {
+            "description": "当前离线的有效节点 ID。",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stale_samples": {
+            "description": "已确认连续两个采样间隔未写入本机监控历史的在线节点 ID。",
             "type": "array",
             "items": {
               "type": "string"
